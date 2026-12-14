@@ -578,6 +578,10 @@ model FinanceEntry {
 model FinanceSettings {
   id          String   @id @default("singleton")
   monthlyGoal Float    @default(80000)
+  // Supuestos editables del plan de compraventa (Finanzas → Ahora mismo)
+  avgMargin   Float    @default(2000) // ganancia promedio por equipo
+  cycleDays   Float    @default(7) // días de compra a venta
+  avgCost     Float    @default(10000) // costo promedio por equipo
   updatedAt   DateTime @updatedAt
 }
 

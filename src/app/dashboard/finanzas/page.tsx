@@ -2,16 +2,17 @@ import { prisma } from '@/lib/db'
 import { auth } from '@/lib/auth'
 import { redirect } from 'next/navigation'
 import FinanzasClient from '@/components/dashboard/finanzas/finanzas-client'
-import { toEntryDTO } from '@/lib/finanzas/server'
+import { getFinanceSettings, toEntryDTO } from '@/lib/finanzas/server'
 import type { TradeLite } from '@/lib/finanzas/shared'
 
 export default async function FinanzasPage() {
   const session = await auth()
   if (!session) redirect('/login')
 
-  const [entries, trades] = await Promise.all([
+  const [entries, trades, settings] = await Promise.all([
     prisma.financeEntry.findMany({ orderBy: [{ date: 'desc' }, { createdAt: 'desc' }] }),
     prisma.elecTrade.findMany({ select: { buyDate: true, sellDate: true, buyPrice: true, sellPrice: true, costs: true } }),
+    getFinanceSettings(),
   ])
 
   const tradeLite: TradeLite[] = trades.map((t) => ({
@@ -21,5 +22,5 @@ export default async function FinanzasPage() {
     invested: t.buyPrice + t.costs,
   }))
 
-  return <FinanzasClient entries={entries.map(toEntryDTO)} trades={tradeLite} />
+  return <FinanzasClient entries={entries.map(toEntryDTO)} trades={tradeLite} assumptions={{ margin: settings.avgMargin, days: settings.cycleDays, cost: settings.avgCost }} />
 }

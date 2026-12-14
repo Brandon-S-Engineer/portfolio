@@ -14,7 +14,7 @@ import {
   type Area, type FinanceEntryDTO, type Kind, type TradeLite,
 } from '@/lib/finanzas/shared'
 import {
-  GOALS, LOAN, PLAN, businessCash, businessProfit, capitalFor, creditCost, isLoanPayment, isRent, loanState, periodDays, periodKey, periodLabel,
+  GOALS, LOAN, PLAN, businessCash, businessProfit, capacity, capitalFor, creditCost, type Assumptions, isLoanPayment, isRent, loanState, periodDays, periodKey, periodLabel,
   periodOps, periodRange, planMonth, projectGoal, shiftPeriod, type ProjRow,
 } from '@/lib/finanzas/plan'
 
@@ -144,18 +144,35 @@ function Bar({ pct, mark, done }: { pct: number; mark?: number; done?: boolean }
   )
 }
 
+function NumField({ label, value, hint, onSave, width = 'w-28' }: { label: string; value: number; hint?: string; onSave: (v: number) => void; width?: string }) {
+  const [v, setV] = useState(String(value))
+  useEffect(() => setV(String(value)), [value])
+  const commit = () => {
+    const n = Number(v)
+    if (n > 0) onSave(n)
+    else setV(String(value))
+  }
+  return (
+    <label className='space-y-1 text-xs text-muted-foreground'>
+      <span className='block'>{label}{hint && <span className='ml-1 opacity-70'>({hint})</span>}</span>
+      <Input type='number' min={0} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} className={cn('h-8', width)} />
+    </label>
+  )
+}
+
 const fullDate = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
 
-export default function FinanzasClient({ entries: initial, trades }: { entries: FinanceEntryDTO[]; trades: TradeLite[] }) {
+export default function FinanzasClient({ entries: initial, trades, assumptions }: { entries: FinanceEntryDTO[]; trades: TradeLite[]; assumptions: Assumptions }) {
   const [entries, setEntries] = useState(initial)
+  const [a, setA] = useState(assumptions)
   const today = todayIso()
   const currentKey = periodKey(today)
   const [month, setMonth] = useState(currentKey)
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [goalTab, setGoalTab] = useState<(typeof GOALS)[number]['id']>('meta1')
+  const [goalTab, setGoalTab] = useState<'meta1' | 'meta2' | 'ahora'>('ahora')
 
   const summary = useMemo(() => summarizeMonth(month, entries, trades), [month, entries, trades])
-  const ops = useMemo(() => periodOps(month, trades), [month, trades])
+  const ops = useMemo(() => periodOps(month, trades, a.days), [month, trades, a.days])
   const monthEntries = useMemo(() => entries.filter((e) => periodKey(e.date) === month), [entries, month])
   const history = useMemo(() => Array.from({ length: 12 }, (_, i) => {
     const key = shiftPeriod(currentKey, -i)
@@ -163,7 +180,28 @@ export default function FinanzasClient({ entries: initial, trades }: { entries: 
   }), [currentKey, entries, trades])
   const loan = useMemo(() => loanState(entries, today), [entries, today])
   const cash = useMemo(() => businessCash(entries, trades, today, loan), [entries, trades, today, loan])
-  const projections = useMemo(() => Object.fromEntries(GOALS.map((g) => [g.id, projectGoal(g.perMonth, 6)])) as Record<string, ProjRow[]>, [])
+  const cap = useMemo(() => capacity(cash.total, a), [cash.total, a])
+  const projections = useMemo(() => ({
+    ...Object.fromEntries(GOALS.map((g) => [g.id, projectGoal(g.perMonth, 6, a.margin)])),
+    ahora: projectGoal(cap.perMonth, 6, a.margin),
+  }) as Record<string, ProjRow[]>, [a.margin, cap.perMonth])
+  const nowProj = useMemo(() => projectGoal(cap.perMonth, 48, a.margin), [cap.perMonth, a.margin])
+  const nowLiq = nowProj.find((r) => r.liquidation > 0)
+  const inStock = trades.filter((t) => t.profit == null && t.buyDate >= LOAN.start).length
+  // Lo real hasta hoy, para comparar contra los supuestos
+  const realDays = useMemo(() => {
+    const d = trades.filter((t) => t.sellDate && t.profit != null && t.sellDate >= LOAN.start).map((t) => (Date.parse(t.sellDate!) - Date.parse(t.buyDate)) / 86_400_000)
+    return d.length ? d.reduce((x, y) => x + y, 0) / d.length : null
+  }, [trades])
+
+  const saveAssumption = async (patch: Partial<Assumptions>) => {
+    const next = { ...a, ...patch }
+    if (next.margin === a.margin && next.days === a.days && next.cost === a.cost) return
+    setA(next)
+    const body = { avgMargin: next.margin, cycleDays: next.days, avgCost: next.cost }
+    const res = await fetch('/api/finanzas/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
+    if (!res?.ok) toast.error('No se pudo guardar')
+  }
 
   // Mes del negocio para las tablas viejas: desde la primera actividad de reventa
   const startKey = useMemo(() => {
@@ -185,7 +223,7 @@ export default function FinanzasClient({ entries: initial, trades }: { entries: 
     const sold = trades.filter((t) => t.sellDate && t.profit != null && t.sellDate >= LOAN.start)
     return sold.length ? sold.reduce((a, t) => a + t.profit!, 0) / sold.length : null
   }, [trades])
-  const margin = realMargin ?? PLAN.floorMargin
+  const margin = realMargin ?? a.margin
 
   // Renta en Polanco: el mes pasado ganó ≥ 4× la renta, o BBVA ya está liquidado
   const lastKey = shiftPeriod(currentKey, -1)
@@ -207,7 +245,7 @@ export default function FinanzasClient({ entries: initial, trades }: { entries: 
   const payDraft = (category: string, amount: number) => newDraft({ date: today, kind: 'EGRESO', area: 'OTRO', category, amount: amount.toFixed(2) })
 
   const proj = projections[goalTab]
-  const goal = GOALS.find((g) => g.id === goalTab)!
+  const goalPerMonth = goalTab === 'ahora' ? cap.perMonth : GOALS.find((g) => g.id === goalTab)!.perMonth
 
   return (
     <div className='p-3 sm:p-6 space-y-6'>
@@ -226,6 +264,51 @@ export default function FinanzasClient({ entries: initial, trades }: { entries: 
           </div>
           <Button size='sm' onClick={() => setDraft(newDraft())}><Plus className='h-3.5 w-3.5 mr-1.5' /> Movimiento</Button>
         </div>
+      </div>
+
+      {/* Ahora mismo */}
+      <div className='rounded-lg border p-4 space-y-4'>
+        <div className='flex flex-wrap items-start justify-between gap-3'>
+          <div>
+            <div className='font-medium'>Ahora mismo</div>
+            <div className='text-xs text-muted-foreground'>Lo que da tu capital de hoy. Cambia los supuestos para ver cómo salen los números.</div>
+          </div>
+          <div className='flex flex-wrap items-end gap-3'>
+            <NumField label='Ganancia por equipo' value={a.margin} hint={realMargin != null ? `real ${money(realMargin)}` : undefined} onSave={(v) => saveAssumption({ margin: v })} />
+            <div className='space-y-1'>
+              <NumField label='Días por compraventa' value={a.days} hint={realDays != null ? `real ${realDays.toFixed(1)}` : undefined} onSave={(v) => saveAssumption({ days: v })} width='w-20' />
+              <div className='flex gap-1'>
+                {[7, 10].map((d) => (
+                  <button key={d} onClick={() => saveAssumption({ days: d })} className={cn('px-2 py-0.5 text-xs rounded border', a.days === d ? 'bg-foreground text-background' : 'text-muted-foreground hover:bg-muted')}>{d} días</button>
+                ))}
+              </div>
+            </div>
+            <NumField label='Costo por equipo' value={a.cost} onSave={(v) => saveAssumption({ cost: v })} />
+          </div>
+        </div>
+
+        <div className='grid gap-3 grid-cols-2 lg:grid-cols-4'>
+          <Stat label='Capital hoy' value={money(cash.total)} sub={`${money(cash.inventory)} en inventario · ${money(cash.cash)} en efectivo`} />
+          <Stat label='Equipos a la vez' value={`${cap.atOnce}`} sub={`${inStock} en inventario · ${Math.max(0, cap.atOnce - inStock)} lugares libres`} />
+          <Stat label='Equipos al mes' value={`${cap.perMonth}`} sub={`${cap.atOnce} × ${cap.turns.toFixed(1)} vueltas · ~${cap.perDay.toFixed(1)} compras y ventas al día`} />
+          <Stat label='Ganancia al mes' value={money(cap.profit)} sub={`${cap.perMonth} × ${money(a.margin)}`} tone='good' />
+        </div>
+
+        <ul className='text-sm space-y-1'>
+          {GOALS.map((g) => {
+            const need = capitalFor(g.perMonth, a)
+            const ok = cash.total >= need
+            return (
+              <li key={g.id} className={cn(ok && 'text-green-600 dark:text-green-400')}>
+                {ok ? '✓' : '○'} <strong>{g.label}</strong> ({g.perMonth} al mes) necesita {money(need)} rotando ({Math.ceil(g.perMonth / cap.turns)} equipos a la vez)
+                {!ok && <span className='text-muted-foreground'> · te faltan {money(need - cash.total)}; hoy llegas a {cap.perMonth}</span>}
+              </li>
+            )
+          })}
+          <li className='text-muted-foreground'>
+            A este ritmo {nowLiq ? <>liquidas BBVA en el <strong className='text-foreground'>mes {nowLiq.month}</strong> ({periodLabel(nowLiq.key)})</> : 'no alcanzas a liquidar BBVA en 48 meses'}. La mensualidad equivale a {Math.ceil(LOAN.payment / a.margin)} equipos al mes.
+          </li>
+        </ul>
       </div>
 
       {/* Metas de compraventa */}
@@ -248,7 +331,7 @@ export default function FinanzasClient({ entries: initial, trades }: { entries: 
           return (
             <div key={g.id} className='space-y-1.5'>
               <div className='flex flex-wrap justify-between gap-2 text-sm'>
-                <span><strong>{g.label}</strong> · {g.perMonth} al mes ({g.perDay} {g.perDay === 1 ? 'compra y 1 venta' : 'compras y 2 ventas'} al día) · {money(g.perMonth * PLAN.floorMargin)}</span>
+                <span><strong>{g.label}</strong> · {g.perMonth} al mes ({g.perDay} {g.perDay === 1 ? 'compra y 1 venta' : 'compras y 2 ventas'} al día) · {money(g.perMonth * a.margin)}</span>
                 <span className='text-muted-foreground'>
                   {ops.sold}/{g.perMonth}
                   {isCurrent && ops.sold < g.perMonth && <> · {diff >= 0 ? <span className='text-green-600 dark:text-green-400'>vas {diff} adelante</span> : <span className='text-red-600 dark:text-red-400'>vas {-diff} atrás</span>}</>}
@@ -261,10 +344,9 @@ export default function FinanzasClient({ entries: initial, trades }: { entries: 
         <p className='text-xs text-muted-foreground'>La línea azul es donde deberías ir hoy. Cuentan los equipos de iPhone, iPad, MacBook y demás que marcaste como vendidos en este periodo.</p>
       </div>
 
-      <div className='grid gap-3 grid-cols-2 lg:grid-cols-4'>
+      <div className='grid gap-3 grid-cols-2 lg:grid-cols-3'>
         <Stat label='Margen promedio' value={money(ops.avgMargin)} sub={`piso ${money(PLAN.floorMargin)} · realista ${money(PLAN.realisticMargin)}`} tone={ops.avgMargin == null ? undefined : ops.avgMargin >= PLAN.floorMargin ? 'good' : 'bad'} />
-        <Stat label='Días para vender' value={ops.avgDays == null ? '—' : `${ops.avgDays.toFixed(1)} días`} sub={`máximo ${PLAN.maxDays}${ops.overMaxDays ? ` · ${ops.overMaxDays} se pasaron` : ''}`} tone={ops.avgDays == null ? undefined : ops.avgDays <= PLAN.maxDays ? 'good' : 'bad'} />
-        <Stat label='Capital del negocio (hoy)' value={money(cash.total)} sub={`${money(cash.inventory)} en inventario · ${money(cash.cash)} en efectivo`} tone={cash.cash < 0 ? 'bad' : undefined} />
+        <Stat label='Días para vender' value={ops.avgDays == null ? '—' : `${ops.avgDays.toFixed(1)} días`} sub={`supuesto ${a.days}${ops.overMaxDays ? ` · ${ops.overMaxDays} se pasaron` : ''}`} tone={ops.avgDays == null ? undefined : ops.avgDays <= a.days ? 'good' : 'bad'} />
         <Stat label='Otros' value={money(summary.byArea.SOFTWARE.neto + summary.byArea.OTRO.neto)} sub={`Software ${money(summary.byArea.SOFTWARE.neto)} · egresos ${money(egresos)}`} />
       </div>
 
@@ -378,14 +460,14 @@ export default function FinanzasClient({ entries: initial, trades }: { entries: 
       <section className='space-y-3'>
         <div className='flex flex-wrap items-end justify-between gap-3'>
           <div>
-            <h2 className='text-base font-semibold'>Proyección con el piso de {money(PLAN.floorMargin)} por equipo</h2>
+            <h2 className='text-base font-semibold'>Proyección con {money(a.margin)} por equipo y {a.days} días por compraventa</h2>
             <p className='text-sm text-muted-foreground'>
               Toda la ganancia se reinvierte; los {money(LOAN.available)} del préstamo siguen en inventario y la deuda se paga solo con ganancia.
-              Capital rotando: {money(capitalFor(goal.perMonth))} (cada {money(PLAN.avgCost)} mueve ~{PLAN.turnsPerMonth} equipos al mes).
+              Capital rotando: {money(capitalFor(goalPerMonth, a))} (cada {money(a.cost)} mueve ~{cap.turns.toFixed(1)} equipos al mes).
             </p>
           </div>
           <div className='inline-flex rounded-md border p-0.5 bg-muted/40'>
-            {GOALS.map((g) => (
+            {[{ id: 'ahora' as const, label: 'Tu capacidad', perMonth: cap.perMonth }, ...GOALS].map((g) => (
               <button key={g.id} onClick={() => setGoalTab(g.id)} className={cn('px-3 py-1.5 text-sm rounded transition-colors', goalTab === g.id ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground')}>
                 {g.label} · {g.perMonth}/mes
               </button>
@@ -438,8 +520,8 @@ export default function FinanzasClient({ entries: initial, trades }: { entries: 
         <div className='font-medium'>Siguiente nivel (después de Meta 2)</div>
         <div className='grid gap-3 sm:grid-cols-3 text-sm'>
           <div><div className='text-xs text-muted-foreground'>Tope operativo</div>70 equipos por semana (10 al día) entre 3: tú, tu mamá y tu hermano (3–4 al día cada uno)</div>
-          <div><div className='text-xs text-muted-foreground'>Capital en movimiento</div>{money(70 * PLAN.avgCost)} · hoy tienes {money(cash.total)}</div>
-          <div><div className='text-xs text-muted-foreground'>Ganancia</div>{money(70 * PLAN.floorMargin)} por semana · {money(70 * 4 * PLAN.floorMargin)} al mes</div>
+          <div><div className='text-xs text-muted-foreground'>Capital en movimiento</div>{money(capitalFor(300, a))} con {a.days} días por compraventa · hoy tienes {money(cash.total)}</div>
+          <div><div className='text-xs text-muted-foreground'>Ganancia</div>{money(70 * a.margin)} por semana · {money(300 * a.margin)} al mes</div>
         </div>
       </section>
 

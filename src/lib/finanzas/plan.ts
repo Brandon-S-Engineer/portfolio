@@ -21,7 +21,6 @@ export const PLAN = {
   realisticMargin: 2_500,
   avgCost: 10_000,
   maxDays: 7,
-  turnsPerMonth: 4, // con rotación de 7 días, cada $10k mueve ~4 equipos al mes
   rent: 30_000,
   rentUnlock: 120_000, // ganancia del mes ≥ 4× renta
 }
@@ -31,8 +30,22 @@ export const GOALS = [
   { id: 'meta2', label: 'Meta 2', perMonth: 60, perDay: 2 },
 ] as const
 
+// ── Supuestos editables (Finanzas → Ahora mismo) ───────────────────────────────
+export type Assumptions = { margin: number; days: number; cost: number }
+export const DEFAULT_ASSUMPTIONS: Assumptions = { margin: PLAN.floorMargin, days: PLAN.maxDays, cost: PLAN.avgCost }
+
+/** Vueltas que da cada peso al mes: con 7 días ~4.3, con 10 días 3. */
+export const turnsPerMonth = (days: number) => 30 / days
+
 /** Capital que hay que tener rotando para N equipos al mes. */
-export const capitalFor = (devices: number, cost = PLAN.avgCost) => (devices / PLAN.turnsPerMonth) * cost
+export const capitalFor = (devices: number, a: Assumptions = DEFAULT_ASSUMPTIONS) => (devices / turnsPerMonth(a.days)) * a.cost
+
+/** Lo que da el capital de hoy: equipos a la vez, equipos al mes y ganancia al mes. */
+export function capacity(capital: number, a: Assumptions) {
+  const atOnce = Math.max(0, Math.floor(capital / a.cost))
+  const perMonth = Math.floor(atOnce * turnsPerMonth(a.days))
+  return { atOnce, turns: turnsPerMonth(a.days), perMonth, perDay: perMonth / 30, profit: perMonth * a.margin }
+}
 
 // ── Periodos del negocio: del 14 al 13 ────────────────────────────────────────
 // La clave "2026-12" es el periodo del 14 dic 2026 al 13 ene 2027 (mes 1).
@@ -193,7 +206,7 @@ export type PeriodOps = {
   overMaxDays: number
 }
 
-export function periodOps(key: string, trades: TradeLite[]): PeriodOps {
+export function periodOps(key: string, trades: TradeLite[], maxDays: number = PLAN.maxDays): PeriodOps {
   const bought = trades.filter((t) => periodKey(t.buyDate) === key).length
   const sold = trades.filter((t) => t.sellDate && t.profit != null && periodKey(t.sellDate) === key)
   const profit = sold.reduce((a, t) => a + t.profit!, 0)
@@ -204,7 +217,7 @@ export function periodOps(key: string, trades: TradeLite[]): PeriodOps {
     profit,
     avgMargin: sold.length ? profit / sold.length : null,
     avgDays: days.length ? days.reduce((a, b) => a + b, 0) / days.length : null,
-    overMaxDays: days.filter((d) => d > PLAN.maxDays).length,
+    overMaxDays: days.filter((d) => d > maxDays).length,
   }
 }
 
