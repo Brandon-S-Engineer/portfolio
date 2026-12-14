@@ -144,7 +144,7 @@ function Bar({ pct, mark, done }: { pct: number; mark?: number; done?: boolean }
   )
 }
 
-function NumField({ label, value, hint, onSave, width = 'w-28' }: { label: string; value: number; hint?: string; onSave: (v: number) => void; width?: string }) {
+function NumField({ label, value, hint, onSave, width = 'w-28', children }: { label: string; value: number; hint?: string; onSave: (v: number) => void; width?: string; children?: React.ReactNode }) {
   const [v, setV] = useState(String(value))
   useEffect(() => setV(String(value)), [value])
   const commit = () => {
@@ -155,7 +155,10 @@ function NumField({ label, value, hint, onSave, width = 'w-28' }: { label: strin
   return (
     <label className='space-y-1 text-xs text-muted-foreground'>
       <span className='block'>{label}{hint && <span className='ml-1 opacity-70'>({hint})</span>}</span>
-      <Input type='number' min={0} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} className={cn('h-8', width)} />
+      <div className='flex items-center gap-1.5'>
+        <Input type='number' min={0} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} className={cn('h-8', width)} />
+        {children}
+      </div>
     </label>
   )
 }
@@ -275,14 +278,11 @@ export default function FinanzasClient({ entries: initial, trades, assumptions }
           </div>
           <div className='flex flex-wrap items-end gap-3'>
             <NumField label='Ganancia por equipo' value={a.margin} hint={realMargin != null ? `real ${money(realMargin)}` : undefined} onSave={(v) => saveAssumption({ margin: v })} />
-            <div className='space-y-1'>
-              <NumField label='Días por compraventa' value={a.days} hint={realDays != null ? `real ${realDays.toFixed(1)}` : undefined} onSave={(v) => saveAssumption({ days: v })} width='w-20' />
-              <div className='flex gap-1'>
-                {[7, 10].map((d) => (
-                  <button key={d} onClick={() => saveAssumption({ days: d })} className={cn('px-2 py-0.5 text-xs rounded border', a.days === d ? 'bg-foreground text-background' : 'text-muted-foreground hover:bg-muted')}>{d} días</button>
-                ))}
-              </div>
-            </div>
+            <NumField label='Días por compraventa' value={a.days} hint={realDays != null ? `real ${realDays.toFixed(1)}` : undefined} onSave={(v) => saveAssumption({ days: v })} width='w-20'>
+              {[7, 10].map((d) => (
+                <button key={d} type='button' onClick={(e) => { e.preventDefault(); saveAssumption({ days: d }) }} className={cn('h-8 px-2.5 text-xs rounded-md border whitespace-nowrap', a.days === d ? 'bg-foreground text-background' : 'text-muted-foreground hover:bg-muted')}>{d} días</button>
+              ))}
+            </NumField>
             <NumField label='Costo por equipo' value={a.cost} onSave={(v) => saveAssumption({ cost: v })} />
           </div>
         </div>
@@ -290,7 +290,7 @@ export default function FinanzasClient({ entries: initial, trades, assumptions }
         <div className='grid gap-3 grid-cols-2 lg:grid-cols-4'>
           <Stat label='Capital hoy' value={money(cash.total)} sub={`${money(cash.inventory)} en inventario · ${money(cash.cash)} en efectivo`} />
           <Stat label='Equipos a la vez' value={`${cap.atOnce}`} sub={`${inStock} en inventario · ${Math.max(0, cap.atOnce - inStock)} lugares libres`} />
-          <Stat label='Equipos al mes' value={`${cap.perMonth}`} sub={`${cap.atOnce} × ${cap.turns.toFixed(1)} vueltas · ~${cap.perDay.toFixed(1)} compras y ventas al día`} />
+          <Stat label='Equipos al día' value={`${cap.perDay.toFixed(1)} al día`} sub={`${cap.perMonth} al mes (${cap.atOnce} × ${cap.turns.toFixed(1)} vueltas) · cada uno es 1 compra y 1 venta`} />
           <Stat label='Ganancia al mes' value={money(cap.profit)} sub={`${cap.perMonth} × ${money(a.margin)}`} tone='good' />
         </div>
 
@@ -301,7 +301,7 @@ export default function FinanzasClient({ entries: initial, trades, assumptions }
             return (
               <li key={g.id} className={cn(ok && 'text-green-600 dark:text-green-400')}>
                 {ok ? '✓' : '○'} <strong>{g.label}</strong> ({g.perMonth} al mes) necesita {money(need)} rotando ({Math.ceil(g.perMonth / cap.turns)} equipos a la vez)
-                {!ok && <span className='text-muted-foreground'> · te faltan {money(need - cash.total)}; hoy llegas a {cap.perMonth}</span>}
+                {!ok && <span className='text-muted-foreground'> · te faltan {money(need - cash.total)}; hoy llegas a {cap.perMonth} ({cap.perDay.toFixed(1)} al día)</span>}
               </li>
             )
           })}
@@ -469,7 +469,7 @@ export default function FinanzasClient({ entries: initial, trades, assumptions }
           <div className='inline-flex rounded-md border p-0.5 bg-muted/40'>
             {[{ id: 'ahora' as const, label: 'Tu capacidad', perMonth: cap.perMonth }, ...GOALS].map((g) => (
               <button key={g.id} onClick={() => setGoalTab(g.id)} className={cn('px-3 py-1.5 text-sm rounded transition-colors', goalTab === g.id ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground')}>
-                {g.label} · {g.perMonth}/mes
+                {g.label} · {g.perMonth}/mes ({(g.perMonth / 30).toFixed(1)}/día)
               </button>
             ))}
           </div>
