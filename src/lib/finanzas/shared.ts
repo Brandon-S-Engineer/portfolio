@@ -1,6 +1,7 @@
 // Finanzas: tipos, catálogos y cálculos puros (se usan en server y cliente).
 
 import { z } from 'zod'
+import { isLoanPayment, periodKey } from './plan'
 
 export const AREAS = ['REVENTA', 'SOFTWARE', 'OTRO'] as const
 export type Area = (typeof AREAS)[number]
@@ -21,7 +22,7 @@ export const CATEGORY_SUGGESTIONS: Record<Area, Record<Kind, string[]>> = {
   },
   OTRO: {
     INGRESO: ['Cuentas', 'Otro'],
-    EGRESO: ['Cuentas', 'Renta', 'Servicios', 'Otro'],
+    EGRESO: ['Pago BBVA', 'Liquidación BBVA', 'Renta Polanco', 'Cuentas', 'Renta', 'Servicios', 'Otro'],
   },
 }
 
@@ -72,15 +73,16 @@ export type MonthSummary = {
   neto: number
 }
 
+/** Resumen de un periodo del negocio (del 14 al 13). Los pagos a BBVA no cuentan como gasto del mes. */
 export function summarizeMonth(key: string, entries: FinanceEntryDTO[], trades: TradeLite[]): MonthSummary {
   const byArea = Object.fromEntries(AREAS.map((a) => [a, { ingresos: 0, egresos: 0, neto: 0 }])) as MonthSummary['byArea']
   for (const e of entries) {
-    if (monthKey(e.date) !== key) continue
+    if (periodKey(e.date) !== key || isLoanPayment(e)) continue
     const bucket = byArea[e.area]
     if (e.kind === 'INGRESO') bucket.ingresos += e.amountMxn
     else bucket.egresos += e.amountMxn
   }
-  const sold = trades.filter((t) => t.sellDate && t.profit != null && monthKey(t.sellDate) === key)
+  const sold = trades.filter((t) => t.sellDate && t.profit != null && periodKey(t.sellDate) === key)
   const tradeProfit = sold.reduce((a, t) => a + t.profit!, 0)
   for (const a of AREAS) byArea[a].neto = byArea[a].ingresos - byArea[a].egresos
   byArea.REVENTA.neto += tradeProfit

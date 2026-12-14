@@ -10,9 +10,13 @@ import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import {
-  AREAS, AREA_LABEL, CATEGORY_SUGGESTIONS, GOAL_TABLES, addMonths, businessMonth, monthKey, monthLabel, rowFor, summarizeMonth,
+  AREAS, AREA_LABEL, CATEGORY_SUGGESTIONS, GOAL_TABLES, businessMonth, rowFor, summarizeMonth,
   type Area, type FinanceEntryDTO, type Kind, type TradeLite,
 } from '@/lib/finanzas/shared'
+import {
+  GOALS, LOAN, PLAN, businessCash, businessProfit, capitalFor, creditCost, isLoanPayment, isRent, loanState, periodDays, periodKey, periodLabel,
+  periodOps, periodRange, planMonth, projectGoal, shiftPeriod, type ProjRow,
+} from '@/lib/finanzas/plan'
 
 const money = (n: number | null | undefined) => (n == null ? '—' : `${n < 0 ? '-' : ''}$${Math.abs(Math.round(n)).toLocaleString('es-MX')}`)
 // Siempre en hora de CDMX: el server corre en UTC y después de las 6pm ya sería "mañana"
@@ -122,7 +126,7 @@ function EntryDialog({ draft, onClose, onSaved }: { draft: Draft | null; onClose
 
 function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: 'good' | 'bad' }) {
   return (
-    <div className='rounded-lg border p-4'>
+    <div className='rounded-lg border p-4 min-w-0'>
       <div className='text-xs text-muted-foreground'>{label}</div>
       <div className={cn('text-xl font-semibold mt-1', tone === 'good' && 'text-green-600 dark:text-green-400', tone === 'bad' && 'text-red-600 dark:text-red-400')}>{value}</div>
       {sub && <div className='text-xs text-muted-foreground mt-0.5'>{sub}</div>}
@@ -130,41 +134,66 @@ function Stat({ label, value, sub, tone }: { label: string; value: string; sub?:
   )
 }
 
-export default function FinanzasClient({ entries: initial, trades, monthlyGoal }: { entries: FinanceEntryDTO[]; trades: TradeLite[]; monthlyGoal: number }) {
+function Bar({ pct, mark, done }: { pct: number; mark?: number; done?: boolean }) {
+  const clamp = (n: number) => Math.max(0, Math.min(100, n))
+  return (
+    <div className='relative h-2.5 rounded-full bg-muted overflow-hidden'>
+      <div className={cn('h-full rounded-full transition-all', done ? 'bg-green-500' : 'bg-foreground/70')} style={{ width: `${clamp(pct)}%` }} />
+      {mark != null && mark > 0 && mark < 100 && <div className='absolute top-0 h-full w-0.5 bg-blue-500' style={{ left: `${clamp(mark)}%` }} title='Donde deberías ir hoy' />}
+    </div>
+  )
+}
+
+const fullDate = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+
+export default function FinanzasClient({ entries: initial, trades }: { entries: FinanceEntryDTO[]; trades: TradeLite[] }) {
   const [entries, setEntries] = useState(initial)
-  const [goal, setGoal] = useState(monthlyGoal)
-  const [goalInput, setGoalInput] = useState(String(monthlyGoal))
-  const currentKey = monthKey(todayIso())
+  const today = todayIso()
+  const currentKey = periodKey(today)
   const [month, setMonth] = useState(currentKey)
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [goalTab, setGoalTab] = useState<(typeof GOALS)[number]['id']>('meta1')
 
   const summary = useMemo(() => summarizeMonth(month, entries, trades), [month, entries, trades])
-  const monthEntries = useMemo(() => entries.filter((e) => monthKey(e.date) === month), [entries, month])
-  const history = useMemo(() => Array.from({ length: 12 }, (_, i) => summarizeMonth(addMonths(currentKey, -i), entries, trades)), [currentKey, entries, trades])
-  const inventory = useMemo(() => trades.filter((t) => t.profit == null).reduce((a, t) => a + t.invested, 0), [trades])
+  const ops = useMemo(() => periodOps(month, trades), [month, trades])
+  const monthEntries = useMemo(() => entries.filter((e) => periodKey(e.date) === month), [entries, month])
+  const history = useMemo(() => Array.from({ length: 12 }, (_, i) => {
+    const key = shiftPeriod(currentKey, -i)
+    return { ...summarizeMonth(key, entries, trades), ops: periodOps(key, trades) }
+  }), [currentKey, entries, trades])
+  const loan = useMemo(() => loanState(entries, today), [entries, today])
+  const cash = useMemo(() => businessCash(entries, trades, today, loan), [entries, trades, today, loan])
+  const projections = useMemo(() => Object.fromEntries(GOALS.map((g) => [g.id, projectGoal(g.perMonth, 6)])) as Record<string, ProjRow[]>, [])
 
-  // Mes del negocio: desde la primera actividad de reventa (trade o movimiento)
+  // Mes del negocio para las tablas viejas: desde la primera actividad de reventa
   const startKey = useMemo(() => {
-    const keys = [...trades.map((t) => monthKey(t.buyDate)), ...entries.filter((e) => e.area === 'REVENTA').map((e) => monthKey(e.date))].sort()
+    const keys = [...trades.map((t) => periodKey(t.buyDate)), ...entries.filter((e) => e.area === 'REVENTA').map((e) => periodKey(e.date))].sort()
     return keys[0] ?? null
   }, [trades, entries])
   const bizMonth = businessMonth(startKey, month)
+  const nPlan = planMonth(month)
 
   const isCurrent = month === currentKey
-  const [ty, tm, td] = todayIso().split('-').map(Number)
-  const daysInMonth = new Date(ty, tm, 0).getDate()
-  const projection = isCurrent ? (summary.neto / td) * daysInMonth : null
-  const pct = goal > 0 ? Math.max(0, Math.min(100, (summary.neto / goal) * 100)) : 0
+  const days = periodDays(month)
+  const elapsed = isCurrent ? Math.max(1, Math.round((Date.parse(today) - Date.parse(periodRange(month).start)) / 86_400_000) + 1) : days
+  const projection = isCurrent ? (summary.neto / elapsed) * days : null
+  const soldPace = isCurrent ? Math.round((ops.sold / elapsed) * days) : null
   const egresos = AREAS.reduce((a, k) => a + summary.byArea[k].egresos, 0)
 
-  const saveGoal = async () => {
-    const v = Number(goalInput)
-    if (!(v > 0) || v === goal) { setGoalInput(String(goal)); return }
-    setGoal(v)
-    const res = await fetch('/api/finanzas/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ monthlyGoal: v }) }).catch(() => null)
-    if (res?.ok) toast.success('Meta actualizada')
-    else toast.error('No se pudo guardar la meta')
-  }
+  // Margen real (desde el préstamo) para convertir gastos en equipos
+  const realMargin = useMemo(() => {
+    const sold = trades.filter((t) => t.sellDate && t.profit != null && t.sellDate >= LOAN.start)
+    return sold.length ? sold.reduce((a, t) => a + t.profit!, 0) / sold.length : null
+  }, [trades])
+  const margin = realMargin ?? PLAN.floorMargin
+
+  // Renta en Polanco: el mes pasado ganó ≥ 4× la renta, o BBVA ya está liquidado
+  const lastKey = shiftPeriod(currentKey, -1)
+  const lastProfit = businessProfit(lastKey, entries, trades)
+  const thisProfit = businessProfit(currentKey, entries, trades)
+  const rentReady = loan.balance === 0 || (planMonth(lastKey) >= 1 && lastProfit >= PLAN.rentUnlock)
+  const rentPaying = entries.some((e) => isRent(e) && periodKey(e.date) === currentKey)
+  const canLiquidate = loan.balance > 0 && cash.free >= loan.payoff
 
   const remove = async (e: FinanceEntryDTO) => {
     if (!confirm(`¿Borrar "${e.category}" por ${money(e.amountMxn)}?`)) return
@@ -172,56 +201,144 @@ export default function FinanzasClient({ entries: initial, trades, monthlyGoal }
     await fetch(`/api/finanzas/entries/${e.id}`, { method: 'DELETE' }).catch(() => toast.error('No se pudo borrar'))
   }
 
-  const newDraft = (): Draft => ({
-    date: isCurrent ? todayIso() : `${month}-01`, kind: 'INGRESO', area: 'REVENTA', category: '', amount: '', currency: 'MXN', fxRate: '1', note: '',
+  const newDraft = (p: Partial<Draft> = {}): Draft => ({
+    date: isCurrent ? today : periodRange(month).start, kind: 'INGRESO', area: 'REVENTA', category: '', amount: '', currency: 'MXN', fxRate: '1', note: '', ...p,
   })
+  const payDraft = (category: string, amount: number) => newDraft({ date: today, kind: 'EGRESO', area: 'OTRO', category, amount: amount.toFixed(2) })
+
+  const proj = projections[goalTab]
+  const goal = GOALS.find((g) => g.id === goalTab)!
 
   return (
     <div className='p-3 sm:p-6 space-y-6'>
       <div className='flex flex-wrap items-end justify-between gap-4'>
         <div>
           <h1 className='text-xl font-semibold'>Finanzas</h1>
-          <p className='text-sm text-muted-foreground mt-1'>Ganancia mensual de reventa y software · mes {bizMonth} del negocio</p>
+          <p className='text-sm text-muted-foreground mt-1'>
+            {nPlan >= 1 ? `Mes ${nPlan} del plan BBVA` : 'Antes del préstamo'} · los meses van del 14 al 13
+          </p>
         </div>
         <div className='flex flex-wrap items-center gap-2'>
           <div className='inline-flex items-center rounded-md border'>
-            <button className='p-2 hover:bg-muted rounded-l-md' onClick={() => setMonth((m) => addMonths(m, -1))} title='Mes anterior'><ChevronLeft className='h-4 w-4' /></button>
-            <span className='px-3 text-sm font-medium capitalize min-w-36 text-center'>{monthLabel(month)}</span>
-            <button className='p-2 hover:bg-muted rounded-r-md disabled:opacity-40' onClick={() => setMonth((m) => addMonths(m, 1))} disabled={isCurrent} title='Mes siguiente'><ChevronRight className='h-4 w-4' /></button>
+            <button className='p-2 hover:bg-muted rounded-l-md' onClick={() => setMonth((m) => shiftPeriod(m, -1))} title='Mes anterior'><ChevronLeft className='h-4 w-4' /></button>
+            <span className='px-3 text-sm font-medium min-w-44 text-center'>{periodLabel(month)}</span>
+            <button className='p-2 hover:bg-muted rounded-r-md disabled:opacity-40' onClick={() => setMonth((m) => shiftPeriod(m, 1))} disabled={isCurrent} title='Mes siguiente'><ChevronRight className='h-4 w-4' /></button>
           </div>
           <Button size='sm' onClick={() => setDraft(newDraft())}><Plus className='h-3.5 w-3.5 mr-1.5' /> Movimiento</Button>
         </div>
       </div>
 
-      {/* Meta del mes */}
-      <div className='rounded-lg border p-4 space-y-3'>
+      {/* Metas de compraventa */}
+      <div className='rounded-lg border p-4 space-y-4'>
         <div className='flex flex-wrap items-end justify-between gap-3'>
           <div>
-            <div className='text-xs text-muted-foreground'>Ganancia neta del mes</div>
-            <div className={cn('text-3xl font-semibold', summary.neto >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400')}>{money(summary.neto)}</div>
-            {projection != null && <div className='text-xs text-muted-foreground mt-0.5'>A este ritmo cierras en ~{money(projection)}</div>}
+            <div className='text-xs text-muted-foreground'>Equipos vendidos</div>
+            <div className='text-3xl font-semibold'>{ops.sold}<span className='text-base font-normal text-muted-foreground'> · {ops.bought} comprados</span></div>
+            {soldPace != null && <div className='text-xs text-muted-foreground mt-0.5'>A este ritmo cierras en ~{soldPace} vendidos · día {elapsed} de {days}</div>}
           </div>
-          <label className='flex items-center gap-2 text-sm text-muted-foreground'>
-            Meta mensual
-            <Input type='number' value={goalInput} onChange={(e) => setGoalInput(e.target.value)} onBlur={saveGoal} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} className='w-32 h-8' />
-          </label>
+          <div className='text-right'>
+            <div className='text-xs text-muted-foreground'>Ganancia del mes</div>
+            <div className={cn('text-2xl font-semibold', summary.neto >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400')}>{money(summary.neto)}</div>
+            {projection != null && <div className='text-xs text-muted-foreground'>A este ritmo ~{money(projection)}</div>}
+          </div>
         </div>
-        <div className='h-2.5 rounded-full bg-muted overflow-hidden'>
-          <div className={cn('h-full rounded-full transition-all', pct >= 100 ? 'bg-green-500' : 'bg-foreground/70')} style={{ width: `${pct}%` }} />
-        </div>
-        <div className='text-xs text-muted-foreground'>{Math.round(pct)}% de {money(goal)}{summary.neto < goal && ` · faltan ${money(goal - summary.neto)}`}</div>
+        {GOALS.map((g) => {
+          const expected = (g.perMonth * elapsed) / days
+          const diff = ops.sold - Math.floor(expected)
+          return (
+            <div key={g.id} className='space-y-1.5'>
+              <div className='flex flex-wrap justify-between gap-2 text-sm'>
+                <span><strong>{g.label}</strong> · {g.perMonth} al mes ({g.perDay} {g.perDay === 1 ? 'compra y 1 venta' : 'compras y 2 ventas'} al día) · {money(g.perMonth * PLAN.floorMargin)}</span>
+                <span className='text-muted-foreground'>
+                  {ops.sold}/{g.perMonth}
+                  {isCurrent && ops.sold < g.perMonth && <> · {diff >= 0 ? <span className='text-green-600 dark:text-green-400'>vas {diff} adelante</span> : <span className='text-red-600 dark:text-red-400'>vas {-diff} atrás</span>}</>}
+                </span>
+              </div>
+              <Bar pct={(ops.sold / g.perMonth) * 100} mark={isCurrent ? (expected / g.perMonth) * 100 : undefined} done={ops.sold >= g.perMonth} />
+            </div>
+          )
+        })}
+        <p className='text-xs text-muted-foreground'>La línea azul es donde deberías ir hoy. Cuentan los equipos de iPhone, iPad, MacBook y demás que marcaste como vendidos en este periodo.</p>
       </div>
 
       <div className='grid gap-3 grid-cols-2 lg:grid-cols-4'>
-        <Stat label='Reventa (neto)' value={money(summary.byArea.REVENTA.neto)} sub={`${summary.trades.sold} equipos vendidos · ${money(summary.trades.profit)} de trades`} tone={summary.byArea.REVENTA.neto >= 0 ? 'good' : 'bad'} />
-        <Stat label='Software (neto)' value={money(summary.byArea.SOFTWARE.neto)} sub={`${money(summary.byArea.SOFTWARE.ingresos)} ingresos`} tone={summary.byArea.SOFTWARE.neto >= 0 ? 'good' : 'bad'} />
-        <Stat label='Egresos del mes' value={money(egresos)} sub='movimientos capturados' />
-        <Stat label='Capital en inventario' value={money(inventory)} sub='trades sin vender (hoy)' />
+        <Stat label='Margen promedio' value={money(ops.avgMargin)} sub={`piso ${money(PLAN.floorMargin)} · realista ${money(PLAN.realisticMargin)}`} tone={ops.avgMargin == null ? undefined : ops.avgMargin >= PLAN.floorMargin ? 'good' : 'bad'} />
+        <Stat label='Días para vender' value={ops.avgDays == null ? '—' : `${ops.avgDays.toFixed(1)} días`} sub={`máximo ${PLAN.maxDays}${ops.overMaxDays ? ` · ${ops.overMaxDays} se pasaron` : ''}`} tone={ops.avgDays == null ? undefined : ops.avgDays <= PLAN.maxDays ? 'good' : 'bad'} />
+        <Stat label='Capital del negocio (hoy)' value={money(cash.total)} sub={`${money(cash.inventory)} en inventario · ${money(cash.cash)} en efectivo`} tone={cash.cash < 0 ? 'bad' : undefined} />
+        <Stat label='Otros' value={money(summary.byArea.SOFTWARE.neto + summary.byArea.OTRO.neto)} sub={`Software ${money(summary.byArea.SOFTWARE.neto)} · egresos ${money(egresos)}`} />
+      </div>
+
+      <div className='grid gap-3 lg:grid-cols-2'>
+        {/* BBVA */}
+        <div className='rounded-lg border p-4 space-y-3 min-w-0'>
+          <div className='flex flex-wrap items-start justify-between gap-2'>
+            <div>
+              <div className='font-medium'>Préstamo BBVA</div>
+              <div className='text-xs text-muted-foreground'>Creditón Nómina · {money(LOAN.principal)} a 48 meses · sin penalización por liquidar</div>
+            </div>
+            {loan.balance > 0 && <Button size='sm' variant='outline' onClick={() => setDraft(payDraft('Pago BBVA', loan.nextAmount))}>Registrar pago</Button>}
+          </div>
+          {loan.balance === 0 ? (
+            <div className='text-green-600 dark:text-green-400 font-medium'>Liquidado. Pagaste {money(loan.paid)} en {loan.payments} pagos.</div>
+          ) : (
+            <>
+              <div className='grid grid-cols-2 gap-3'>
+                <div>
+                  <div className='text-xs text-muted-foreground'>Saldo hoy</div>
+                  <div className='text-xl font-semibold'>{money(loan.balance)}</div>
+                  <div className='text-xs text-muted-foreground'>para liquidar hoy ≈ {money(loan.payoff)}</div>
+                </div>
+                <div>
+                  <div className='text-xs text-muted-foreground'>Siguiente pago</div>
+                  <div className='text-xl font-semibold'>{money(loan.nextAmount)}</div>
+                  <div className='text-xs text-muted-foreground capitalize'>{loan.nextDue ? fullDate(loan.nextDue) : '—'}</div>
+                </div>
+              </div>
+              {loan.behind > 1 && <div className='text-sm text-red-600 dark:text-red-400'>Tienes {money(loan.behind)} de mensualidades vencidas sin registrar.</div>}
+              <div className='space-y-1.5'>
+                <div className='flex justify-between text-sm'>
+                  <span>Ganancia libre contra el saldo</span>
+                  <span className='text-muted-foreground'>{money(cash.free)} / {money(loan.payoff)}</span>
+                </div>
+                <Bar pct={(cash.free / loan.payoff) * 100} done={canLiquidate} />
+                <div className='text-xs text-muted-foreground'>
+                  Regla: liquidar en cuanto la ganancia acumulada (ya sin pagos) alcance el saldo. La mensualidad equivale a {Math.ceil(LOAN.payment / margin)} equipos al mes.
+                </div>
+              </div>
+              {canLiquidate && (
+                <div className='flex flex-wrap items-center justify-between gap-2 rounded-md bg-green-50 dark:bg-green-950/30 px-3 py-2'>
+                  <span className='text-sm font-medium text-green-700 dark:text-green-400'>Ya puedes liquidar BBVA.</span>
+                  <Button size='sm' onClick={() => setDraft(payDraft('Liquidación BBVA', loan.payoff))}>Registrar liquidación</Button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Renta Polanco */}
+        <div className='rounded-lg border p-4 space-y-3 min-w-0'>
+          <div>
+            <div className='font-medium'>Renta en Polanco</div>
+            <div className='text-xs text-muted-foreground'>~{money(PLAN.rent)} al mes, a 5 min de la plaza · para cerrar más tratos, no por comodidad</div>
+          </div>
+          <div className={cn('text-sm font-medium', rentReady ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground')}>
+            {rentPaying ? 'Ya la estás pagando este mes.' : rentReady ? 'Ya conviene rentar.' : 'Todavía no conviene.'}
+          </div>
+          <ul className='text-sm space-y-1'>
+            <li className={cn(loan.balance === 0 && 'text-green-600 dark:text-green-400')}>{loan.balance === 0 ? '✓' : '○'} BBVA liquidado {loan.balance > 0 && <span className='text-muted-foreground'>(faltan {money(Math.max(0, loan.payoff - cash.free))} de ganancia libre)</span>}</li>
+            <li className={cn(lastProfit >= PLAN.rentUnlock && 'text-green-600 dark:text-green-400')}>
+              {lastProfit >= PLAN.rentUnlock ? '✓' : '○'} Ganar {money(PLAN.rentUnlock)} en un mes (4× la renta, Meta 2) <span className='text-muted-foreground'>· mes pasado {money(lastProfit)} · este {money(thisProfit)}</span>
+            </li>
+          </ul>
+          <div className='text-xs text-muted-foreground'>
+            Lo que llegue primero. La renta equivale a {Math.ceil(PLAN.rent / margin)} equipos al mes con tu margen {realMargin == null ? 'piso' : 'real'} de {money(margin)}. Cuando la pagues, regístrala como Otro → “Renta Polanco” para que cuente como gasto del negocio.
+          </div>
+        </div>
       </div>
 
       {/* Movimientos */}
       <section className='space-y-2'>
-        <h2 className='text-base font-semibold'>Movimientos de {monthLabel(month)}</h2>
+        <h2 className='text-base font-semibold'>Movimientos del {periodLabel(month)}</h2>
         <div className='rounded-md border overflow-x-auto'>
           <table className='w-full text-sm'>
             <thead>
@@ -231,12 +348,12 @@ export default function FinanzasClient({ entries: initial, trades, monthlyGoal }
             </thead>
             <tbody>
               {monthEntries.length === 0 ? (
-                <tr><td colSpan={6} className='px-4 py-10 text-center text-muted-foreground'>Sin movimientos este mes — anota ingresos de Upwork, anuncios, transporte, lotes…</td></tr>
+                <tr><td colSpan={6} className='px-4 py-10 text-center text-muted-foreground'>Sin movimientos este mes. Anota pagos BBVA, anuncios, transporte, ingresos de Upwork…</td></tr>
               ) : monthEntries.map((e) => (
                 <tr key={e.id} className='border-b hover:bg-muted/30'>
                   <td className='px-4 py-3 whitespace-nowrap text-muted-foreground'>{new Date(`${e.date}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}</td>
                   <td className='px-4 py-3'>{AREA_LABEL[e.area]}</td>
-                  <td className='px-4 py-3'>{e.category}</td>
+                  <td className='px-4 py-3'>{e.category}{isLoanPayment(e) && <span className='ml-1.5 text-xs text-muted-foreground'>(no cuenta como gasto)</span>}</td>
                   <td className='px-4 py-3 whitespace-nowrap'>
                     <span className={cn('font-medium', e.kind === 'INGRESO' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400')}>
                       {e.kind === 'INGRESO' ? '+' : '−'}{money(e.amountMxn)}
@@ -257,6 +374,75 @@ export default function FinanzasClient({ entries: initial, trades, monthlyGoal }
         </div>
       </section>
 
+      {/* Proyección */}
+      <section className='space-y-3'>
+        <div className='flex flex-wrap items-end justify-between gap-3'>
+          <div>
+            <h2 className='text-base font-semibold'>Proyección con el piso de {money(PLAN.floorMargin)} por equipo</h2>
+            <p className='text-sm text-muted-foreground'>
+              Toda la ganancia se reinvierte; los {money(LOAN.available)} del préstamo siguen en inventario y la deuda se paga solo con ganancia.
+              Capital rotando: {money(capitalFor(goal.perMonth))} (cada {money(PLAN.avgCost)} mueve ~{PLAN.turnsPerMonth} equipos al mes).
+            </p>
+          </div>
+          <div className='inline-flex rounded-md border p-0.5 bg-muted/40'>
+            {GOALS.map((g) => (
+              <button key={g.id} onClick={() => setGoalTab(g.id)} className={cn('px-3 py-1.5 text-sm rounded transition-colors', goalTab === g.id ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground')}>
+                {g.label} · {g.perMonth}/mes
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className='rounded-md border overflow-x-auto'>
+          <table className='w-full text-sm'>
+            <thead>
+              <tr className='border-b bg-muted/50 text-left'>
+                {['Mes', 'Equipos', 'Ganancia', 'Pago BBVA', 'Renta', 'Acumulado libre', 'Deuda', 'Real: equipos', 'Real: ganancia'].map((h) => <th key={h} className='px-3 py-2 font-medium text-muted-foreground whitespace-nowrap'>{h}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {proj.map((r) => {
+                const reached = r.key <= currentKey
+                const real = reached ? periodOps(r.key, trades) : null
+                const realProfit = reached ? businessProfit(r.key, entries, trades) : null
+                return (
+                  <tr key={r.key} className={cn('border-b last:border-0', r.key === currentKey && 'bg-blue-50 dark:bg-blue-950/30')}>
+                    <td className='px-3 py-2 whitespace-nowrap'><span className='font-medium'>Mes {r.month}</span> <span className='text-muted-foreground'>· {periodLabel(r.key)}</span></td>
+                    <td className='px-3 py-2'>{r.devices}</td>
+                    <td className='px-3 py-2 whitespace-nowrap'>{money(r.profit)}</td>
+                    <td className='px-3 py-2 whitespace-nowrap'>
+                      {r.payment ? money(r.payment - r.liquidation) : '—'}
+                      {r.liquidation > 0 && <div className='text-xs font-medium text-green-600 dark:text-green-400'>+ liquidación {money(r.liquidation)}</div>}
+                    </td>
+                    <td className='px-3 py-2 whitespace-nowrap text-muted-foreground'>{r.rent ? money(r.rent) : '—'}</td>
+                    <td className='px-3 py-2 whitespace-nowrap font-medium'>{money(r.free)}</td>
+                    <td className='px-3 py-2 whitespace-nowrap'>{r.debt ? money(r.debt) : <span className='text-green-600 dark:text-green-400'>$0</span>}</td>
+                    <td className={cn('px-3 py-2', real && (real.sold >= r.devices ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'))}>{real ? real.sold : '—'}</td>
+                    <td className={cn('px-3 py-2 whitespace-nowrap', realProfit != null && (realProfit >= r.profit ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'))}>{realProfit != null ? money(realProfit) : '—'}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className='text-xs text-muted-foreground'>
+          {(() => {
+            const liq = proj.find((r) => r.liquidation > 0)
+            return liq ? <>Liquidado en el <strong>mes {liq.month}</strong>. Costo total del crédito: <strong>{money(creditCost(proj))}</strong> (seguro + intereses). </> : null
+          })()}
+          La renta en Polanco entra el mes siguiente a liquidar BBVA o a ganar {money(PLAN.rentUnlock)} en un mes. “Real” es la ganancia del negocio (equipos + movimientos de reventa − renta).
+        </p>
+      </section>
+
+      {/* Siguiente nivel */}
+      <section className='rounded-lg border p-4 space-y-2'>
+        <div className='font-medium'>Siguiente nivel (después de Meta 2)</div>
+        <div className='grid gap-3 sm:grid-cols-3 text-sm'>
+          <div><div className='text-xs text-muted-foreground'>Tope operativo</div>70 equipos por semana (10 al día) entre 3: tú, tu mamá y tu hermano (3–4 al día cada uno)</div>
+          <div><div className='text-xs text-muted-foreground'>Capital en movimiento</div>{money(70 * PLAN.avgCost)} · hoy tienes {money(cash.total)}</div>
+          <div><div className='text-xs text-muted-foreground'>Ganancia</div>{money(70 * PLAN.floorMargin)} por semana · {money(70 * 4 * PLAN.floorMargin)} al mes</div>
+        </div>
+      </section>
+
       {/* Historial */}
       <section className='space-y-2'>
         <h2 className='text-base font-semibold'>Últimos 12 meses</h2>
@@ -264,41 +450,34 @@ export default function FinanzasClient({ entries: initial, trades, monthlyGoal }
           <table className='w-full text-sm'>
             <thead>
               <tr className='border-b bg-muted/50 text-left'>
-                {['Mes', 'Reventa', 'Software', 'Otro', 'Total', 'vs meta'].map((h) => <th key={h} className='px-4 py-3 font-medium text-muted-foreground whitespace-nowrap'>{h}</th>)}
+                {['Mes', 'Vendidos', 'Reventa', 'Software', 'Otro', 'Total', 'vs Meta 1'].map((h) => <th key={h} className='px-4 py-3 font-medium text-muted-foreground whitespace-nowrap'>{h}</th>)}
               </tr>
             </thead>
             <tbody>
-              {history.map((h) => {
-                const p = goal > 0 ? Math.max(0, Math.min(100, (h.neto / goal) * 100)) : 0
-                return (
-                  <tr key={h.key} onClick={() => setMonth(h.key)} className={cn('border-b hover:bg-muted/30 cursor-pointer', h.key === month && 'bg-muted/40')}>
-                    <td className='px-4 py-2.5 capitalize whitespace-nowrap'>{monthLabel(h.key)}</td>
-                    {AREAS.map((a) => <td key={a} className='px-4 py-2.5 whitespace-nowrap text-muted-foreground'>{h.byArea[a].neto ? money(h.byArea[a].neto) : '—'}</td>)}
-                    <td className={cn('px-4 py-2.5 whitespace-nowrap font-medium', h.neto < 0 && 'text-red-600 dark:text-red-400')}>{h.neto ? money(h.neto) : '—'}</td>
-                    <td className='px-4 py-2.5 w-40'>
-                      <div className='h-1.5 rounded-full bg-muted overflow-hidden'><div className='h-full bg-foreground/60' style={{ width: `${p}%` }} /></div>
-                    </td>
-                  </tr>
-                )
-              })}
+              {history.map((h) => (
+                <tr key={h.key} onClick={() => setMonth(h.key)} className={cn('border-b hover:bg-muted/30 cursor-pointer', h.key === month && 'bg-muted/40')}>
+                  <td className='px-4 py-2.5 whitespace-nowrap'>{periodLabel(h.key)}</td>
+                  <td className='px-4 py-2.5 text-muted-foreground'>{h.ops.sold || '—'}</td>
+                  {AREAS.map((a) => <td key={a} className='px-4 py-2.5 whitespace-nowrap text-muted-foreground'>{h.byArea[a].neto ? money(h.byArea[a].neto) : '—'}</td>)}
+                  <td className={cn('px-4 py-2.5 whitespace-nowrap font-medium', h.neto < 0 && 'text-red-600 dark:text-red-400')}>{h.neto ? money(h.neto) : '—'}</td>
+                  <td className='px-4 py-2.5 w-40'><Bar pct={(h.ops.sold / GOALS[0].perMonth) * 100} done={h.ops.sold >= GOALS[0].perMonth} /></td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
       </section>
 
-      {/* Metas de referencia */}
-      <section className='space-y-3'>
-        <div>
-          <h2 className='text-base font-semibold'>Metas de referencia (reventa)</h2>
+      {/* Metas viejas, plegadas */}
+      <details className='rounded-lg border'>
+        <summary className='px-4 py-3 cursor-pointer text-sm font-medium'>Metas de referencia de octubre 2026 (antes del préstamo)</summary>
+        <div className='px-4 pb-4 space-y-4'>
           <p className='text-sm text-muted-foreground'>
-            Estimaciones de octubre 2026, vendiendo desde tus zonas. Tablas 1–2: compras en Marketplace (2 encuentros por pieza). Tablas 3–4: compras por lote en B-Stock (solo encuentros de venta). Tabla 5: tu capital real con crédito, mezclando las dos. Resaltado: el mes {bizMonth} del negocio
-            {startKey ? ` (empezó en ${monthLabel(startKey)})` : ' — empieza a contar con tu primer trade o movimiento de reventa'}.
+            Estimaciones viejas, con otro capital ($130k ahorro + BBVA + Nu) y B-Stock. Solo de referencia. Resaltado: el mes {bizMonth} del negocio
+            {startKey ? ` (empezó en ${periodLabel(startKey)})` : ''}.
           </p>
-        </div>
-        <div className='space-y-4'>
           {GOAL_TABLES.map((t) => {
             const row = rowFor(t.rows, bizMonth)
-            const reventa = summary.byArea.REVENTA.neto
             return (
               <div key={t.id} className='rounded-lg border'>
                 <div className='px-4 py-3 border-b'>
@@ -326,20 +505,12 @@ export default function FinanzasClient({ entries: initial, trades, monthlyGoal }
                     </tbody>
                   </table>
                 </div>
-                <div className='px-4 py-3 border-t text-xs text-muted-foreground space-y-1'>
-                  {row && (
-                    <div className='text-foreground'>
-                      Reventa de {monthLabel(month)}: <strong>{money(reventa)}</strong> —{' '}
-                      {reventa >= row.max ? 'arriba del rango' : reventa >= row.min ? 'dentro del rango' : `debajo del rango (${money(row.min)}–${money(row.max)})`}
-                    </div>
-                  )}
-                  <div>{t.nota}</div>
-                </div>
+                <div className='px-4 py-3 border-t text-xs text-muted-foreground'>{t.nota}</div>
               </div>
             )
           })}
         </div>
-      </section>
+      </details>
 
       <EntryDialog draft={draft} onClose={() => setDraft(null)} onSaved={(saved) => setEntries((prev) => {
         const exists = prev.some((x) => x.id === saved.id)
