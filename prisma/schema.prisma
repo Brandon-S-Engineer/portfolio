@@ -518,8 +518,8 @@ model ElecTrade {
   sellZone ElecZone?    @relation("TradeSellZone", fields: [sellZoneId], references: [id], onDelete: SetNull)
 }
 
-// Búsquedas rápidas de Marketplace que agrega el usuario (las de siempre —
-// iPhone, iPad, marcas de bolsos… — viven en código: src/lib/busquedas.ts).
+// Búsquedas rápidas de Marketplace. Todas viven aquí (Apple y Bolsos incluidas):
+// se agregan, borran y reordenan desde /dashboard/busquedas.
 model ElecSearch {
   id        String   @id @default(cuid())
   // Texto para Marketplace, o un link completo (Upwork, etc.) que se abre tal cual
@@ -527,10 +527,11 @@ model ElecSearch {
   label     String?
   groupName String   @default("Mis búsquedas")
   minPrice  Int?
+  position  Int      @default(0) // orden dentro de su sección (arrastrar en "Editar")
   createdAt DateTime @default(now())
 }
 
-// Secciones propias de Búsquedas (las fijas Apple y Bolsos viven en el código)
+// Secciones de Búsquedas (Apple, Bolsos y las que agregue el usuario)
 model ElecSearchSection {
   id        String   @id @default(cuid())
   name      String   @unique
