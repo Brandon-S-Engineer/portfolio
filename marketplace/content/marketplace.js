@@ -10,8 +10,11 @@
 // Selectores en mp-selectors.js · extracción en mp-extract.js
 
 ;(() => {
-  if (window.__mpMacbookCatcher) return
-  window.__mpMacbookCatcher = true
+  // Al recargarse la extensión, el service worker vuelve a inyectar este script:
+  // la instancia vieja queda sin chrome.runtime y se apaga sola (teardown).
+  if (window.__mpMacbookCatcherAlive?.()) return
+  const alive = () => { try { return !!chrome.runtime?.id } catch { return false } }
+  window.__mpMacbookCatcherAlive = alive
 
   const FLUSH_MS = 3000
   const MAX_BATCH = 40
@@ -297,11 +300,22 @@
     enabled = data.mpEnabled !== false
     negatives = data.keywords?.negative ?? []
     log('activo en', location.href)
-    new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true })
+    const mo = new MutationObserver(() => { if (alive()) scheduleScan(); else teardown() })
+    mo.observe(document.body, { childList: true, subtree: true })
     scheduleScan()
     // FB es SPA: la URL cambia sin recargar (abrir/cerrar item, nueva búsqueda)
     let lastHref = location.href
-    setInterval(() => { if (location.href !== lastHref) { lastHref = location.href; scheduleScan() } }, 1000)
+    const hrefTimer = setInterval(() => {
+      if (!alive()) return teardown()
+      if (location.href !== lastHref) { lastHref = location.href; scheduleScan() }
+    }, 1000)
+    function teardown() {
+      mo.disconnect()
+      clearInterval(hrefTimer)
+      clearTimeout(scanTimer)
+      statusEl?.remove()
+      document.querySelectorAll(`[${TAG_ATTR}]`).forEach((n) => n.remove())
+    }
     // Al cambiar de pestaña o salir, mandar lo pendiente de una vez (best-effort)
     document.addEventListener('visibilitychange', () => { if (document.hidden && queue.length) flush() })
     window.addEventListener('pagehide', () => { if (queue.length) flush() })

@@ -352,14 +352,74 @@ chrome.alarms?.onAlarm.addListener(async (alarm) => {
   }
 })
 
+// ── Auto-recarga en desarrollo ───────────────────────────────────────────────
+//
+// Extensión descomprimida: chrome.runtime.getURL lee los archivos del disco tal
+// como están. Cada 30 s se saca un hash de manifest + scripts; si cambió (Claude
+// editó algo), la extensión se recarga sola y vuelve a inyectar los content
+// scripts en las pestañas abiertas. Así no hay que darle "recargar" a mano.
+
+const DEV_RELOAD_ALARM = 'dev-auto-reload'
+const WATCHED_FILES = [
+  'manifest.json',
+  'background/service-worker.js',
+  'shared/storage.js', 'shared/authors.js', 'shared/matcher.js', 'shared/presets.js', 'shared/templates.js',
+  ...new Set((chrome.runtime.getManifest().content_scripts ?? []).flatMap((c) => c.js ?? [])),
+]
+
+async function filesHash() {
+  const parts = await Promise.all(WATCHED_FILES.map((f) =>
+    fetch(chrome.runtime.getURL(f), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).catch(() => '')))
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(parts.join('\u0000')))
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function checkForChanges() {
+  if (chrome.runtime.getManifest().update_url) return // instalada desde la tienda: nada que vigilar
+  const hash = await filesHash()
+  const { devHash } = await chrome.storage.session.get('devHash')
+  if (!devHash) { await chrome.storage.session.set({ devHash: hash }); return }
+  if (devHash !== hash) {
+    console.log('[Apple Catcher] archivos cambiaron → recargando extensión')
+    await chrome.storage.local.set({ devReinject: true })
+    chrome.runtime.reload()
+  }
+}
+
+/** Tras la recarga: Marketplace se reinyecta (sin perder la página); grupos e Indeed se recargan. */
+async function reinjectContentScripts() {
+  const { devReinject } = await chrome.storage.local.get('devReinject')
+  if (!devReinject) return
+  await chrome.storage.local.remove('devReinject')
+  const mpFiles = ['content/mp-selectors.js', 'content/mp-extract.js', 'content/marketplace.js']
+  for (const tab of await chrome.tabs.query({ url: 'https://*.facebook.com/*' })) {
+    if (tab.url?.includes('/groups/')) { chrome.tabs.reload(tab.id).catch(() => {}); continue }
+    chrome.scripting.executeScript({ target: { tabId: tab.id }, files: mpFiles }).catch(() => {})
+  }
+  for (const tab of await chrome.tabs.query({ url: 'https://*.indeed.com/*' })) chrome.tabs.reload(tab.id).catch(() => {})
+}
+
+async function startDevReload() {
+  if (chrome.runtime.getManifest().update_url) return
+  await chrome.storage.session.set({ devHash: await filesHash() })
+  chrome.alarms.create(DEV_RELOAD_ALARM, { periodInMinutes: 0.5 })
+}
+
+chrome.alarms?.onAlarm.addListener((alarm) => {
+  if (alarm.name === DEV_RELOAD_ALARM) checkForChanges().catch(() => {})
+})
+
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 
 chrome.runtime.onInstalled.addListener(async () => {
+  await startDevReload()
+  await reinjectContentScripts()
   await updateBadge()
   await syncReloadAlarms()
 })
 
 chrome.runtime.onStartup.addListener(async () => {
+  await startDevReload()
   await updateBadge()
   await syncReloadAlarms()
 })
