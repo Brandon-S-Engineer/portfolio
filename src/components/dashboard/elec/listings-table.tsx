@@ -234,13 +234,14 @@ type Filters = {
   sinVistos: boolean
   sinSospechosos: boolean
   ip16: boolean // solo iPhone 16 en adelante
+  gainMin: string // ganancia mínima (P75 − precio publicado)
 }
 
 const filtersKey = (c: Category) => (c === 'MACBOOK' ? 'elec-listings-filters' : `elec-listings-filters-${c}`)
 const FILTERS_DEFAULT: Filters = {
   q: '', scoreMin: 0, line: '', chip: '', ram: '', ssd: '', zone: '', source: '',
   priceMin: '', priceMax: '', maxAgeDays: '', status: 'ACTIVO', review: false, configKey: '',
-  vigilando: false, sinVistos: false, sinSospechosos: true, ip16: false,
+  vigilando: false, sinVistos: false, sinSospechosos: true, ip16: false, gainMin: '',
 }
 
 function loadStoredFilters(c: Category): Filters {
@@ -529,6 +530,10 @@ export default function ElecListingsTable({
     if (filters.vigilando && !l.vigilando) return false
     if (filters.sinVistos && seenIds.has(l.id) && !l.vigilando) return false
     if (filters.sinSospechosos && isSuspicious(l, refs.get(l.id))) return false
+    if (filters.gainMin) {
+      const ref = refs.get(l.id)
+      if (!ref || !l.price || ref.sellPrice - l.price < Number(filters.gainMin)) return false
+    }
     return true
   }, [filters, seenIds, refs, category])
   const passesRef = useRef(passes)
@@ -777,6 +782,10 @@ export default function ElecListingsTable({
             <select value={filters.scoreMin} onChange={(e) => set({ scoreMin: Number(e.target.value) })} className={cn(sel, 'w-full')}>
               <option value={0}>Score: todos</option>
               {[40, 50, 60, 70, 80, 90].map((n) => <option key={n} value={n}>Score ≥ {n}</option>)}
+            </select>
+            <select value={filters.gainMin} onChange={(e) => set({ gainMin: e.target.value })} className={cn(sel, 'w-full')} title='Ganancia si compras al precio publicado y vendes en P75'>
+              <option value=''>Ganancia: toda</option>
+              {[1000, 1500, 2000, 2500, 3000, 4000, 5000].map((n) => <option key={n} value={n}>Ganancia ≥ {money(n)}</option>)}
             </select>
           </FilterRow>
           <FilterRow label='Origen'>
