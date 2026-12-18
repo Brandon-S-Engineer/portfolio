@@ -4,7 +4,7 @@ import {
   useReactTable, getCoreRowModel, getSortedRowModel,
   flexRender, type ColumnDef, type SortingState,
 } from '@tanstack/react-table'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -258,6 +258,15 @@ function loadStoredFilters(c: Category): Filters {
 }
 
 const sel = 'border rounded-md px-2 py-2 text-sm bg-background h-9'
+
+function FilterRow({ label, wrap, children }: { label: string; wrap?: boolean; children: ReactNode }) {
+  return (
+    <div className='grid gap-1.5 sm:grid-cols-[4.5rem_1fr] sm:items-center sm:gap-3'>
+      <span className='text-xs font-medium uppercase tracking-wide text-muted-foreground'>{label}</span>
+      <div className={wrap ? 'flex flex-wrap items-center gap-2' : 'grid grid-cols-2 md:grid-cols-4 gap-2'}>{children}</div>
+    </div>
+  )
+}
 
 // Orden, página y último anuncio abierto se guardan por categoría: al abrir un
 // anuncio y regresar (o si el celular recarga la pestaña) todo sigue igual.
@@ -717,117 +726,126 @@ export default function ElecListingsTable({
   return (
     <div className='space-y-4'>
       {/* Barra de filtros */}
-      <div className='flex flex-wrap gap-2 items-end'>
-        <div className='relative w-full sm:w-72'>
-          <Search className='absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none' />
-          <Input placeholder='Buscar en títulos (ej. 15 pro 256)' value={filters.q} onChange={(e) => set({ q: e.target.value })} className='pl-8' />
+      <div className='space-y-3'>
+        <div className='flex flex-wrap gap-2'>
+          <div className='relative flex-1 min-w-[14rem]'>
+            <Search className='absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none' />
+            <Input placeholder='Buscar en títulos (ej. 15 pro 256)' value={filters.q} onChange={(e) => set({ q: e.target.value })} className='pl-8' />
+          </div>
+          <div className='flex items-center gap-1.5 px-2.5 h-9 rounded-md border bg-accent/40' title='Se guarda solo'>
+            <Bell className='h-3.5 w-3.5 text-muted-foreground' />
+            <span className='text-sm text-muted-foreground whitespace-nowrap'>Alertarme si score ≥</span>
+            <Input type='number' min={0} max={100} step={5} value={minScoreAlert} onChange={(e) => onMinScoreAlertChange(Number(e.target.value))} className='w-14 h-7 border-0 bg-transparent px-1 text-center' />
+          </div>
         </div>
-        <div className='flex items-center gap-1.5 px-2.5 h-9 rounded-md border bg-accent/40' title='Se guarda solo'>
-          <Bell className='h-3.5 w-3.5 text-muted-foreground' />
-          <span className='text-sm text-muted-foreground whitespace-nowrap'>Alertarme si score ≥</span>
-          <Input type='number' min={0} max={100} step={5} value={minScoreAlert} onChange={(e) => onMinScoreAlertChange(Number(e.target.value))} className='w-14 h-7 border-0 bg-transparent px-1 text-center' />
-        </div>
-        <select value={filters.scoreMin} onChange={(e) => set({ scoreMin: Number(e.target.value) })} className={cn(sel, 'w-28')}>
-          <option value={0}>Score: todos</option>
-          {[40, 50, 60, 70, 80, 90].map((n) => <option key={n} value={n}>Score ≥ {n}</option>)}
-        </select>
-        <select value={filters.line} onChange={(e) => set({ line: e.target.value })} className={sel}>
-          <option value=''>Modelo</option>
-          {meta.lines.map((l) => <option key={l} value={l}>{meta.lineLabel[l]}</option>)}
-        </select>
-        {meta.hasChip && <>
-          <select value={filters.chip} onChange={(e) => set({ chip: e.target.value })} className={sel}>
-            <option value=''>Chip</option>
-            {chips.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <select value={filters.ram} onChange={(e) => set({ ram: e.target.value })} className={sel}>
-            <option value=''>RAM</option>
-            {[8, 16, 18, 24, 32, 36, 48, 64].map((r) => <option key={r} value={r}>{r}GB</option>)}
-          </select>
-        </>}
-        {meta.hasStorage && (
-          <select value={filters.ssd} onChange={(e) => set({ ssd: e.target.value })} className={sel}>
-            <option value=''>{meta.storageLabel}</option>
-            {meta.storageOptions.map((s) => <option key={s} value={s}>{formatSsd(s)}</option>)}
-          </select>
-        )}
-        <select value={filters.zone} onChange={(e) => set({ zone: e.target.value })} className={sel}>
-          <option value=''>Zona</option>
-          <option value='COMPRA'>Mi zona</option>
-          <option value='VENTA'>Cercana</option>
-          <option value='OTRA'>Otra</option>
-        </select>
-        <select value={filters.source} onChange={(e) => set({ source: e.target.value })} className={sel}>
-          <option value=''>Fuente</option>
-          <option value='MARKETPLACE'>Marketplace</option>
-          <option value='FB_GROUP'>Grupos</option>
-        </select>
-        <div className='flex items-center gap-1'>
-          <Input type='number' placeholder='$ min' value={filters.priceMin} onChange={(e) => set({ priceMin: e.target.value })} className='w-24' />
-          <span className='text-muted-foreground text-sm'>–</span>
-          <Input type='number' placeholder='$ máx' value={filters.priceMax} onChange={(e) => set({ priceMax: e.target.value })} className='w-24' />
-        </div>
-        <select value={filters.maxAgeDays} onChange={(e) => set({ maxAgeDays: e.target.value })} className={sel}>
-          <option value=''>Antigüedad</option>
-          {[1, 3, 7, 14, 30].map((d) => <option key={d} value={d}>≤ {d}d</option>)}
-        </select>
-        <select value={filters.status} onChange={(e) => set({ status: e.target.value })} className={sel}>
-          <option value=''>Estado: todos</option>
-          <option value='ACTIVO'>Activos</option>
-          <option value='DESAPARECIDO'>Desaparecidos</option>
-          <option value='COMPRADO'>Comprados</option>
-        </select>
-        <Button variant={filters.review ? 'default' : 'outline'} size='sm' onClick={() => set({ review: !filters.review })} title='Listings con specs dudosos — corrígelos desde la fila (Corregir specs) o elimínalos'>
-          <AlertTriangle className='h-3.5 w-3.5 mr-1.5' />
-          Revisar ({reviewCount})
-        </Button>
-        <Button variant={filters.vigilando ? 'default' : 'outline'} size='sm' onClick={() => set({ vigilando: !filters.vigilando })} title='Solo los que marcaste con el ojo'>
-          <Eye className='h-3.5 w-3.5 mr-1.5' />
-          Vigilando ({listings.filter((l) => l.vigilando).length})
-        </Button>
-        <Button variant={filters.sinVistos ? 'default' : 'outline'} size='sm' onClick={() => set({ sinVistos: !filters.sinVistos })} title='Esconde los que ya abriste (en gris)'>
-          Sin vistos
-        </Button>
-        <Button variant={filters.sinSospechosos ? 'default' : 'outline'} size='sm' onClick={() => set({ sinSospechosos: !filters.sinSospechosos })} title='Esconde los que están 35% o más abajo del mercado (probable anzuelo/estafa)'>
-          <ShieldAlert className='h-3.5 w-3.5 mr-1.5' />
-          Sin sospechosos
-        </Button>
-        {hasFilters && (
-          <Button variant='ghost' size='sm' onClick={() => { setFilters(FILTERS_DEFAULT); onClearConfigFilter() }}>Limpiar</Button>
-        )}
-        <div className='ml-auto flex gap-2'>
-          <Button variant='outline' size='sm' onClick={handleRecalcular} disabled={recalculating} title='Re-parsea specs, reasigna zonas, detecta desaparecidos y recalcula scores'>
-            {recalculating ? <Loader2 className='h-3.5 w-3.5 mr-1.5 animate-spin' /> : <RefreshCw className='h-3.5 w-3.5 mr-1.5' />}
-            Recalcular scores
-          </Button>
-          <Button variant='outline' size='sm' onClick={handlePurgar} disabled={purging} className='text-destructive hover:text-destructive' title='Borra lo capturado (conserva comprados y trades)'>
-            {purging ? <Loader2 className='h-3.5 w-3.5 mr-1.5 animate-spin' /> : <Trash2 className='h-3.5 w-3.5 mr-1.5' />}
-            Limpiar guardados
-          </Button>
-        </div>
-      </div>
 
-      <div className='flex items-center justify-between gap-2 flex-wrap'>
-        <div className='text-sm text-muted-foreground'>
-          {filtered.length} listing{filtered.length !== 1 ? 's' : ''}{filtered.length !== capturedCount && ` de ${capturedCount}`}
-          {filters.configKey && (
-            <span className='ml-2 inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs'>
-              {configShort(parseConfigKey(filters.configKey))}
-              <button onClick={() => { set({ configKey: '' }); onClearConfigFilter() }} className='hover:text-foreground'>✕</button>
-            </span>
-          )}
+        <div className='rounded-lg border p-3 space-y-2.5'>
+          <FilterRow label='Equipo'>
+            <select value={filters.line} onChange={(e) => set({ line: e.target.value })} className={cn(sel, 'w-full')}>
+              <option value=''>Modelo</option>
+              {meta.lines.map((l) => <option key={l} value={l}>{meta.lineLabel[l]}</option>)}
+            </select>
+            {meta.hasChip && <>
+              <select value={filters.chip} onChange={(e) => set({ chip: e.target.value })} className={cn(sel, 'w-full')}>
+                <option value=''>Chip</option>
+                {chips.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <select value={filters.ram} onChange={(e) => set({ ram: e.target.value })} className={cn(sel, 'w-full')}>
+                <option value=''>RAM</option>
+                {[8, 16, 18, 24, 32, 36, 48, 64].map((r) => <option key={r} value={r}>{r}GB</option>)}
+              </select>
+            </>}
+            {meta.hasStorage && (
+              <select value={filters.ssd} onChange={(e) => set({ ssd: e.target.value })} className={cn(sel, 'w-full')}>
+                <option value=''>{meta.storageLabel}</option>
+                {meta.storageOptions.map((s) => <option key={s} value={s}>{formatSsd(s)}</option>)}
+              </select>
+            )}
+          </FilterRow>
+          <FilterRow label='Precio'>
+            <Input type='number' placeholder='$ mínimo' value={filters.priceMin} onChange={(e) => set({ priceMin: e.target.value })} />
+            <Input type='number' placeholder='$ máximo' value={filters.priceMax} onChange={(e) => set({ priceMax: e.target.value })} />
+            <select value={filters.scoreMin} onChange={(e) => set({ scoreMin: Number(e.target.value) })} className={cn(sel, 'w-full')}>
+              <option value={0}>Score: todos</option>
+              {[40, 50, 60, 70, 80, 90].map((n) => <option key={n} value={n}>Score ≥ {n}</option>)}
+            </select>
+          </FilterRow>
+          <FilterRow label='Origen'>
+            <select value={filters.zone} onChange={(e) => set({ zone: e.target.value })} className={cn(sel, 'w-full')}>
+              <option value=''>Zona: todas</option>
+              <option value='COMPRA'>Mi zona</option>
+              <option value='VENTA'>Cercana</option>
+              <option value='OTRA'>Otra</option>
+            </select>
+            <select value={filters.source} onChange={(e) => set({ source: e.target.value })} className={cn(sel, 'w-full')}>
+              <option value=''>Fuente: todas</option>
+              <option value='MARKETPLACE'>Marketplace</option>
+              <option value='FB_GROUP'>Grupos</option>
+            </select>
+            <select value={filters.maxAgeDays} onChange={(e) => set({ maxAgeDays: e.target.value })} className={cn(sel, 'w-full')}>
+              <option value=''>Antigüedad: toda</option>
+              {[1, 3, 7, 14, 30].map((d) => <option key={d} value={d}>≤ {d}d</option>)}
+            </select>
+            <select value={filters.status} onChange={(e) => set({ status: e.target.value })} className={cn(sel, 'w-full')}>
+              <option value=''>Estado: todos</option>
+              <option value='ACTIVO'>Activos</option>
+              <option value='DESAPARECIDO'>Desaparecidos</option>
+              <option value='COMPRADO'>Comprados</option>
+            </select>
+          </FilterRow>
+          <FilterRow label='Mostrar' wrap>
+            <Button variant={filters.review ? 'default' : 'outline'} size='sm' onClick={() => set({ review: !filters.review })} title='Listings con specs dudosos — corrígelos desde la fila (Corregir specs) o elimínalos'>
+              <AlertTriangle className='h-3.5 w-3.5 mr-1.5' />
+              Revisar ({reviewCount})
+            </Button>
+            <Button variant={filters.vigilando ? 'default' : 'outline'} size='sm' onClick={() => set({ vigilando: !filters.vigilando })} title='Solo los que marcaste con el ojo'>
+              <Eye className='h-3.5 w-3.5 mr-1.5' />
+              Vigilando ({listings.filter((l) => l.vigilando).length})
+            </Button>
+            <Button variant={filters.sinVistos ? 'default' : 'outline'} size='sm' onClick={() => set({ sinVistos: !filters.sinVistos })} title='Esconde los que ya abriste (en gris)'>
+              Sin vistos
+            </Button>
+            <Button variant={filters.sinSospechosos ? 'default' : 'outline'} size='sm' onClick={() => set({ sinSospechosos: !filters.sinSospechosos })} title='Esconde los que están 35% o más abajo del mercado (probable anzuelo/estafa)'>
+              <ShieldAlert className='h-3.5 w-3.5 mr-1.5' />
+              Sin sospechosos
+            </Button>
+            {hasFilters && (
+              <Button variant='ghost' size='sm' className='ml-auto' onClick={() => { setFilters(FILTERS_DEFAULT); onClearConfigFilter() }}>Limpiar filtros</Button>
+            )}
+          </FilterRow>
         </div>
-        <div className='flex gap-2'>
-          <Button variant='outline' size='sm' disabled={!topListings.length} title={`Activos con score ${TOP_SCORE}+, ordenados por Score + nuevos`} onClick={() => {
-            downloadFile(JSON.stringify({ generado: new Date().toISOString(), orden: 'Score + nuevos', scoreMin: TOP_SCORE, listings: topListings.map((l) => exportRow(l, refs.get(l.id))) }, null, 2), `${category.toLowerCase()}s-top-${new Date().toISOString().slice(0, 10)}.json`, 'application/json')
-            toast.success(`${topListings.length} listings descargados — pégaselos a Claude`)
-          }}>
-            <Download className='h-3.5 w-3.5 mr-1.5' />
-            Descargar {topListings.length || ''} con {TOP_SCORE}+ para Claude
-          </Button>
-          <Button variant='outline' size='sm' disabled={!filtered.length} onClick={() => downloadFile(toCsv(filtered.map((l) => exportRow(l, refs.get(l.id)))), `${category.toLowerCase()}s-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8')}>
-            CSV
-          </Button>
+
+        <div className='flex items-center justify-between gap-x-4 gap-y-2 flex-wrap'>
+          <div className='text-sm text-muted-foreground'>
+            {filtered.length} listing{filtered.length !== 1 ? 's' : ''}{filtered.length !== capturedCount && ` de ${capturedCount}`}
+            {filters.configKey && (
+              <span className='ml-2 inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs'>
+                {configShort(parseConfigKey(filters.configKey))}
+                <button onClick={() => { set({ configKey: '' }); onClearConfigFilter() }} className='hover:text-foreground'>✕</button>
+              </span>
+            )}
+          </div>
+          <div className='flex flex-wrap items-center gap-2 justify-end'>
+            <Button variant='outline' size='sm' disabled={!topListings.length} title={`Activos con score ${TOP_SCORE}+, ordenados por Score + nuevos`} onClick={() => {
+              downloadFile(JSON.stringify({ generado: new Date().toISOString(), orden: 'Score + nuevos', scoreMin: TOP_SCORE, listings: topListings.map((l) => exportRow(l, refs.get(l.id))) }, null, 2), `${category.toLowerCase()}s-top-${new Date().toISOString().slice(0, 10)}.json`, 'application/json')
+              toast.success(`${topListings.length} listings descargados — pégaselos a Claude`)
+            }}>
+              <Download className='h-3.5 w-3.5 mr-1.5' />
+              Descargar {topListings.length || ''} con {TOP_SCORE}+ para Claude
+            </Button>
+            <Button variant='outline' size='sm' disabled={!filtered.length} onClick={() => downloadFile(toCsv(filtered.map((l) => exportRow(l, refs.get(l.id)))), `${category.toLowerCase()}s-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8')}>
+              CSV
+            </Button>
+            <span className='hidden sm:block h-5 w-px bg-border mx-1' />
+            <Button variant='outline' size='sm' onClick={handleRecalcular} disabled={recalculating} title='Re-parsea specs, reasigna zonas, detecta desaparecidos y recalcula scores'>
+              {recalculating ? <Loader2 className='h-3.5 w-3.5 mr-1.5 animate-spin' /> : <RefreshCw className='h-3.5 w-3.5 mr-1.5' />}
+              Recalcular scores
+            </Button>
+            <Button variant='outline' size='sm' onClick={handlePurgar} disabled={purging} className='text-destructive hover:text-destructive' title='Borra lo capturado (conserva comprados y trades)'>
+              {purging ? <Loader2 className='h-3.5 w-3.5 mr-1.5 animate-spin' /> : <Trash2 className='h-3.5 w-3.5 mr-1.5' />}
+              Limpiar guardados
+            </Button>
+          </div>
         </div>
       </div>
 
