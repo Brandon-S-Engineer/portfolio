@@ -16,6 +16,7 @@ import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { useVisiblePolling } from '@/lib/use-visible-polling'
 import type { ElecListingDTO } from '@/lib/electronicos/serialize'
+import { isIphone16Plus } from '@/lib/electronicos/iphone-catalog'
 import type { MarketPrices } from '@/lib/electronicos/stats'
 import { cleanPrices, isPriceUsable, marginTarget, percentile } from '@/lib/electronicos/math'
 import { coarseKey, coarseLabel, parseConfigKey } from '@/lib/electronicos/categories'
@@ -232,13 +233,14 @@ type Filters = {
   vigilando: boolean
   sinVistos: boolean
   sinSospechosos: boolean
+  ip16: boolean // solo iPhone 16 en adelante
 }
 
 const filtersKey = (c: Category) => (c === 'MACBOOK' ? 'elec-listings-filters' : `elec-listings-filters-${c}`)
 const FILTERS_DEFAULT: Filters = {
   q: '', scoreMin: 0, line: '', chip: '', ram: '', ssd: '', zone: '', source: '',
   priceMin: '', priceMax: '', maxAgeDays: '', status: 'ACTIVO', review: false, configKey: '',
-  vigilando: false, sinVistos: false, sinSospechosos: true,
+  vigilando: false, sinVistos: false, sinSospechosos: true, ip16: false,
 }
 
 function loadStoredFilters(c: Category): Filters {
@@ -513,6 +515,7 @@ export default function ElecListingsTable({
     if (filters.configKey && l.configKey !== filters.configKey) return false
     if (filters.scoreMin > 0 && (l.opportunityScore ?? -1) < filters.scoreMin) return false
     if (filters.line && l.line !== filters.line) return false
+    if (filters.ip16 && category === 'IPHONE' && !isIphone16Plus(l.line)) return false
     if (filters.chip && l.chip !== filters.chip) return false
     if (filters.ram && String(l.ramGb) !== filters.ram) return false
     if (filters.ssd && String(l.ssdGb) !== filters.ssd) return false
@@ -527,7 +530,7 @@ export default function ElecListingsTable({
     if (filters.sinVistos && seenIds.has(l.id) && !l.vigilando) return false
     if (filters.sinSospechosos && isSuspicious(l, refs.get(l.id))) return false
     return true
-  }, [filters, seenIds, refs])
+  }, [filters, seenIds, refs, category])
   const passesRef = useRef(passes)
   passesRef.current = passes
   const frozenIds = useMemo(() => (frozenOrder ? new Set(frozenOrder) : null), [frozenOrder])
@@ -760,6 +763,12 @@ export default function ElecListingsTable({
                 <option value=''>{meta.storageLabel}</option>
                 {meta.storageOptions.map((s) => <option key={s} value={s}>{formatSsd(s)}</option>)}
               </select>
+            )}
+            {category === 'IPHONE' && (
+              <label className='flex items-center gap-2 h-9 px-2.5 rounded-md border text-sm cursor-pointer select-none hover:bg-accent/40' title='Solo iPhone 16, 16e, 17, Air, 18 y más nuevos'>
+                <input type='checkbox' checked={filters.ip16} onChange={(e) => set({ ip16: e.target.checked })} className='h-4 w-4 accent-primary' />
+                iPhone 16 +
+              </label>
             )}
           </FilterRow>
           <FilterRow label='Precio'>

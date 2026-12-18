@@ -76,3 +76,9 @@ export function iphoneEntry(line: string | null): IphoneEntry | undefined {
 export function isIphoneLine(line: string | null | undefined): boolean {
   return !!line && line.startsWith('IP_')
 }
+
+/** iPhone 16 o más nuevo (incluye 16e, 17, Air, 18 y Duo): todo lo lanzado de 2024 en adelante. */
+export function isIphone16Plus(line: string | null | undefined): boolean {
+  const e = line ? iphoneEntry(line) : undefined
+  return !!e && e.year >= 2024
+}
