@@ -181,6 +181,7 @@
     const soldHint = cfg.soldText.test(priceLine) || cfg.unavailableText.test(rootText)
 
     return {
+      priceEl: priceSpan ?? null, // para pintar el precio de mercado al lado (no va al CRM)
       item: {
         externalId: `mp_${id}`,
         url: `https://www.facebook.com/marketplace/item/${id}/`,

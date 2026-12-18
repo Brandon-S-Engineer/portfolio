@@ -17,9 +17,10 @@ import { cn } from '@/lib/utils'
 import { useVisiblePolling } from '@/lib/use-visible-polling'
 import type { ElecListingDTO } from '@/lib/electronicos/serialize'
 import { isIphone16Plus } from '@/lib/electronicos/iphone-catalog'
+import { marketRef, type MarketRef } from '@/lib/electronicos/market-ref'
 import type { MarketPrices } from '@/lib/electronicos/stats'
-import { cleanPrices, isPriceUsable, marginTarget, percentile } from '@/lib/electronicos/math'
-import { coarseKey, coarseLabel, parseConfigKey } from '@/lib/electronicos/categories'
+import { isPriceUsable, marginTarget } from '@/lib/electronicos/math'
+import { coarseKey, parseConfigKey } from '@/lib/electronicos/categories'
 import {
   CATALOG, CATEGORY_META, ScoreBadge, SpecsEditorDialog, ZoneBadge, configShort, daysAgo, matchesSearch,
   downloadFile, formatDays, formatSsd, money, scoreTier, type Category,
@@ -27,36 +28,11 @@ import {
 
 // ── Referencia de mercado (client-side, misma lógica que el score) ────────────
 
-type MarketRef = { p25: number; median: number; sellPrice: number; n: number; basis: string }
-
-/** Quita una vez el precio del propio listing (si cuenta para el mercado): no se compara contra sí mismo. */
-function withoutSelf(prices: number[] | undefined, l: ElecListingDTO): number[] {
-  if (!prices) return []
-  if (!isPriceUsable(l)) return prices
-  const i = prices.indexOf(l.price!)
-  return i < 0 ? prices : [...prices.slice(0, i), ...prices.slice(i + 1)]
-}
-
 function buildMarketRefs(listings: ElecListingDTO[], market: MarketPrices, minSample: number): Map<string, MarketRef> {
   const refs = new Map<string, MarketRef>()
   for (const l of listings) {
-    let group: number[] = []
-    let basis = 'config'
-    if (l.configKey && !l.configKey.includes('?')) group = withoutSelf(market.byConfig[l.configKey], l)
-    const k = coarseKey(l)
-    if (group.length < minSample && k) {
-      group = withoutSelf(market.byCoarse[k], l)
-      basis = coarseLabel(l.line)
-    }
-    if (group.length < minSample) continue
-    const prices = cleanPrices(group)
-    refs.set(l.id, {
-      p25: percentile(prices, 0.25)!,
-      median: percentile(prices, 0.5)!,
-      sellPrice: percentile(prices, 0.75)!,
-      n: prices.length,
-      basis,
-    })
+    const ref = marketRef(l, market, minSample)
+    if (ref) refs.set(l.id, ref)
   }
   return refs
 }

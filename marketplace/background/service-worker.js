@@ -34,6 +34,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     postElecListings(msg.payload).then((result) => sendResponse(result))
     return true
   }
+  if (msg.type === 'ELEC_MARKET') {
+    getElecMarket(msg.externalId).then((result) => sendResponse(result))
+    return true
+  }
   if (msg.type === 'JOBS_INGEST') {
     postJobs(msg.payload).then((result) => sendResponse(result))
     return true
@@ -221,6 +225,21 @@ async function postElecListings(payload) {
     const data = await res.json()
     await bumpElecStats(payload.listings.length, data)
     return { ok: true, data }
+  } catch (err) {
+    return { ok: false, error: `No se pudo conectar: ${err.message}` }
+  }
+}
+
+/** P25 / mediana / P75 del listing (mismo cálculo que la tabla de Listings del CRM). */
+async function getElecMarket(externalId) {
+  const settings = await getSettings()
+  if (!settings.crmUrl || !settings.crmApiKey) return { ok: false, error: 'CRM no configurado' }
+  try {
+    const res = await fetch(`${settings.crmUrl.replace(/\/$/, '')}/api/electronicos/listings/mercado?externalId=${encodeURIComponent(externalId)}`, {
+      headers: { 'Authorization': `Bearer ${settings.crmApiKey}` },
+    })
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
+    return { ok: true, data: await res.json() }
   } catch (err) {
     return { ok: false, error: `No se pudo conectar: ${err.message}` }
   }

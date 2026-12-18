@@ -90,8 +90,9 @@
 
     // Item abierto
     if (isItemUrl()) {
-      const { item, error } = window.MPExtract.extractItem(document, location.href)
+      const { item, priceEl, error } = window.MPExtract.extractItem(document, location.href)
       if (item && isRelevant(item.title)) {
+        showMarket(item.externalId, priceEl)
         // Esperar a que cargue la descripción antes de mandar (FB la pinta después)
         const sig = `${item.price}|${item.description?.length ?? 0}|${item.lat}|${item.soldHint}`
         if (sentItems.get(item.externalId) !== sig) {
@@ -101,10 +102,85 @@
       } else if (error && error !== 'no-root') {
         log('item no extraído:', error)
       }
+    } else {
+      document.querySelectorAll(`[${TAG_ATTR}]`).forEach((n) => n.remove())
     }
 
     if (queue.length >= MAX_BATCH) flush()
     renderStatus()
+  }
+
+  // ── Precio de mercado junto al precio del item ─────────────────────────────
+  //
+  // Bajo / medio / alto = P25 / mediana / P75 de su config en el CRM (lo mismo
+  // que la tabla de Listings). Si el item aún no está en el CRM (se acaba de
+  // abrir), se reintenta cuando el lote ya se mandó.
+
+  const TAG_ATTR = 'data-apple-market'
+  const market = new Map() // externalId → { state: 'loading'|'done'|'retry', data, tries, at }
+
+  function showMarket(externalId, priceEl) {
+    document.querySelectorAll(`[${TAG_ATTR}]`).forEach((n) => { if (n.getAttribute(TAG_ATTR) !== externalId) n.remove() })
+    if (!priceEl) return
+    const m = market.get(externalId)
+    if (!m || (m.state === 'retry' && Date.now() >= m.at)) { fetchMarket(externalId); return }
+    if (m.state !== 'done') return
+    const existing = document.querySelector(`[${TAG_ATTR}="${externalId}"]`)
+    if (existing && existing.previousElementSibling === priceEl) return
+    existing?.remove()
+    const tag = renderMarketTag(m.data)
+    if (!tag) return
+    tag.setAttribute(TAG_ATTR, externalId)
+    priceEl.after(tag)
+  }
+
+  async function fetchMarket(externalId) {
+    const prev = market.get(externalId)
+    const tries = (prev?.tries ?? 0) + 1
+    market.set(externalId, { state: 'loading', tries })
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'ELEC_MARKET', externalId })
+      if (!res?.ok) throw new Error(res?.error ?? 'sin respuesta')
+      if (!res.data.found && tries < 4) {
+        market.set(externalId, { state: 'retry', tries, at: Date.now() + FLUSH_MS + 2000 })
+        setTimeout(scheduleScan, FLUSH_MS + 2100)
+        return
+      }
+      market.set(externalId, { state: 'done', tries, data: res.data })
+    } catch (err) {
+      log('mercado no disponible:', err.message)
+      market.set(externalId, { state: 'done', tries, data: null })
+    }
+    scheduleScan()
+  }
+
+  const fmtMoney = (n) => `$${Math.round(n).toLocaleString('es-MX')}`
+
+  function renderMarketTag(data) {
+    const el = document.createElement('div')
+    el.style.cssText = 'margin:6px 0 2px;font:13px/1.45 system-ui,-apple-system,sans-serif;color:#e5e7eb'
+    const ref = data?.ref
+    if (!data?.found || !ref) {
+      el.style.color = '#9ca3af'
+      el.textContent = data?.found ? '🍏 Mercado: pocos comparables todavía' : '🍏 Mercado: —'
+      return el
+    }
+    const price = data.price
+    let verdict = null
+    if (price) {
+      if (price <= ref.low) verdict = ['precio BAJO', '#4ade80']
+      else if (price <= ref.median) verdict = ['precio medio-bajo', '#a3e635']
+      else if (price <= ref.high) verdict = ['precio medio-alto', '#fbbf24']
+      else verdict = ['precio ALTO', '#f87171']
+    }
+    const gain = price ? ref.high - price : null
+    const row = (label, n, color) => `<span style="color:#9ca3af">${label}</span> <b style="color:${color}">${fmtMoney(n)}</b>`
+    el.innerHTML =
+      `<div>${row('Bajo', ref.low, '#4ade80')} · ${row('Medio', ref.median, '#e5e7eb')} · ${row('Alto', ref.high, '#f87171')}</div>` +
+      `<div>${verdict ? `<b style="color:${verdict[1]}">${verdict[0]}</b>` : ''}` +
+      (gain != null ? ` · ganancia vendiendo en alto <b style="color:${gain > 0 ? '#4ade80' : '#f87171'}">${gain < 0 ? '-' : ''}${fmtMoney(Math.abs(gain))}</b>` : '') +
+      ` <span style="color:#6b7280">· ${ref.n} comparables (${escapeHtml(ref.basis)}${data.config ? `: ${escapeHtml(data.config)}` : ''})</span></div>`
+    return el
   }
 
   // ── Envío (vía service worker, que tiene la API key) ────────────────────────
