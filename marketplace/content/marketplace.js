@@ -161,28 +161,41 @@
 
   function renderMarketTag(data) {
     const el = document.createElement('div')
-    el.style.cssText = 'margin:6px 0 2px;font:13px/1.45 system-ui,-apple-system,sans-serif;color:#e5e7eb'
+    el.style.cssText = `display:block;margin:10px 0 6px;max-width:420px;padding:12px 14px;border-radius:10px;
+      background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);
+      font:13px/1.4 system-ui,-apple-system,sans-serif;color:#e5e7eb`
     const ref = data?.ref
     if (!data?.found || !ref) {
       el.style.color = '#9ca3af'
-      el.textContent = data?.found ? '🍏 Mercado: pocos comparables todavía' : '🍏 Mercado: —'
+      el.textContent = data?.found ? '🍏 Mercado: pocos comparables todavía' : '🍏 Mercado: sin datos'
       return el
     }
     const price = data.price
     let verdict = null
     if (price) {
-      if (price <= ref.low) verdict = ['precio BAJO', '#4ade80']
-      else if (price <= ref.median) verdict = ['precio medio-bajo', '#a3e635']
-      else if (price <= ref.high) verdict = ['precio medio-alto', '#fbbf24']
-      else verdict = ['precio ALTO', '#f87171']
+      if (price <= ref.low) verdict = ['Precio bajo', '#4ade80']
+      else if (price <= ref.median) verdict = ['Precio medio-bajo', '#a3e635']
+      else if (price <= ref.high) verdict = ['Precio medio-alto', '#fbbf24']
+      else verdict = ['Precio alto', '#f87171']
     }
     const gain = price ? ref.high - price : null
-    const row = (label, n, color) => `<span style="color:#9ca3af">${label}</span> <b style="color:${color}">${fmtMoney(n)}</b>`
-    el.innerHTML =
-      `<div>${row('Bajo', ref.low, '#4ade80')} · ${row('Medio', ref.median, '#e5e7eb')} · ${row('Alto', ref.high, '#f87171')}</div>` +
-      `<div>${verdict ? `<b style="color:${verdict[1]}">${verdict[0]}</b>` : ''}` +
-      (gain != null ? ` · ganancia vendiendo en alto <b style="color:${gain > 0 ? '#4ade80' : '#f87171'}">${gain < 0 ? '-' : ''}${fmtMoney(Math.abs(gain))}</b>` : '') +
-      ` <span style="color:#6b7280">· ${ref.n} comparables (${escapeHtml(ref.basis)}${data.config ? `: ${escapeHtml(data.config)}` : ''})</span></div>`
+    const col = (label, n, color) => `
+      <div style="white-space:nowrap">
+        <div style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#9ca3af">${label}</div>
+        <div style="font-size:17px;font-weight:700;color:${color};margin-top:2px">${fmtMoney(n)}</div>
+      </div>`
+    const line = (left, right) => `
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-top:6px">
+        <span>${left}</span><span style="white-space:nowrap">${right}</span>
+      </div>`
+    el.innerHTML = `
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+        ${col('Bajo', ref.low, '#4ade80')}${col('Medio', ref.median, '#e5e7eb')}${col('Alto', ref.high, '#f87171')}
+      </div>
+      <div style="height:1px;background:rgba(255,255,255,.1);margin:10px 0 4px"></div>
+      ${verdict ? line(`<span style="color:${verdict[1]}">●</span> <b style="color:${verdict[1]}">${verdict[0]}</b>`, price ? `<span style="color:#9ca3af">pide</span> <b>${fmtMoney(price)}</b>` : '') : ''}
+      ${gain != null ? line('<span style="color:#d1d5db">Ganancia vendiendo en alto</span>', `<b style="font-size:15px;color:${gain > 0 ? '#4ade80' : '#f87171'}">${gain < 0 ? '-' : ''}${fmtMoney(Math.abs(gain))}</b>`) : ''}
+      <div style="margin-top:8px;font-size:12px;color:#6b7280">${ref.n} comparables · ${escapeHtml(data.config ?? ref.basis)}${ref.basis !== 'config' ? ` (por ${escapeHtml(ref.basis)})` : ''}</div>`
     return el
   }
 
