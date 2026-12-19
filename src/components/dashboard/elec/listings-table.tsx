@@ -11,10 +11,12 @@ import { Switch } from '@/components/ui/switch'
 import {
   ExternalLink, RefreshCw, Loader2, ChevronDown, ChevronRight, Bell, Copy, Download, Trash2,
   Pencil, MessageSquare, ShoppingCart, AlertTriangle, X, Eye, Search, ShieldAlert,
+  Image as ImageIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { useVisiblePolling } from '@/lib/use-visible-polling'
+import { useDataSaver } from '@/lib/use-data-saver'
 import type { ElecListingDTO } from '@/lib/electronicos/serialize'
 import { isIphone16Plus } from '@/lib/electronicos/iphone-catalog'
 import { marketRef, type MarketRef } from '@/lib/electronicos/market-ref'
@@ -237,6 +239,21 @@ function loadStoredFilters(c: Category): Filters {
 }
 
 const sel = 'border rounded-md px-2 py-2 text-sm bg-background h-9'
+
+/** Miniatura: con ahorro de datos no se baja hasta que la tocas. */
+function Thumb({ url }: { url: string | null }) {
+  const saver = useDataSaver()
+  const [show, setShow] = useState(false)
+  if (!url) return <div className='h-10 w-10 rounded bg-muted shrink-0' />
+  if (saver && !show) {
+    return (
+      <button type='button' onClick={(e) => { e.stopPropagation(); setShow(true) }} title='Ver foto' className='h-10 w-10 rounded bg-muted shrink-0 flex items-center justify-center text-muted-foreground'>
+        <ImageIcon className='h-4 w-4' />
+      </button>
+    )
+  }
+  return <img src={url} alt='' loading='lazy' decoding='async' referrerPolicy='no-referrer' className='h-10 w-10 rounded object-cover shrink-0 bg-muted' />
+}
 
 function FilterRow({ label, wrap, children }: { label: string; wrap?: boolean; children: ReactNode }) {
   return (
@@ -610,9 +627,7 @@ export default function ElecListingsTable({
         const l = row.original
         return (
           <div className='flex items-center gap-3 max-w-[420px]'>
-            {l.imageUrl
-              ? <img src={l.imageUrl} alt='' referrerPolicy='no-referrer' className='h-10 w-10 rounded object-cover shrink-0 bg-muted' />
-              : <div className='h-10 w-10 rounded bg-muted shrink-0' />}
+            <Thumb url={l.imageUrl} />
             <div className='min-w-0'>
               <div className='font-medium text-sm truncate'>{l.title}</div>
               <div className='text-xs text-muted-foreground truncate flex items-center gap-1'>

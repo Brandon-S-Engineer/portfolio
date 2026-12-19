@@ -7,6 +7,8 @@ import { signOut } from 'next-auth/react'
 import {
   PanelLeft,
   Moon,
+  Image as ImageIcon,
+  ImageOff,
   Sun,
   Bell,
   Search,
@@ -22,6 +24,7 @@ import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { useVisiblePolling } from '@/lib/use-visible-polling'
+import { setDataSaver, useDataSaver } from '@/lib/use-data-saver'
 import Link from 'next/link'
 import { navTitle } from './nav'
 
@@ -140,6 +143,7 @@ export default function TopBar({
 }) {
   const pathname = usePathname()
   const { theme, setTheme } = useTheme()
+  const dataSaver = useDataSaver()
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
 
@@ -188,12 +192,15 @@ export default function TopBar({
         </kbd>
       </Link>
 
-      {/* Theme toggle */}
-      {mounted && (
+      {/* Ahorro de datos + tema */}
+      {mounted && (<>
+        <Button variant="ghost" size="icon" onClick={() => setDataSaver(!dataSaver)} title={dataSaver ? 'Ahorro de datos: activo (las fotos se bajan solo al tocarlas)' : 'Ahorro de datos: apagado'} aria-pressed={dataSaver}>
+          {dataSaver ? <ImageOff className="h-4 w-4 text-green-600 dark:text-green-400" /> : <ImageIcon className="h-4 w-4" />}
+        </Button>
         <Button variant="ghost" size="icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Toggle theme">
           {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </Button>
-      )}
+      </>)}
 
       {/* Notifications: oportunidades MacBook/iPhone/iPad con score ≥ el umbral configurado en Listings */}
       <DropdownMenu
